@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.3.0 — 2026-12-17
+
+### Flagship Animations, Design & System Tray Experience
+- **Custom Windows 11 Tray Flyout (`App/TrayFlyout.cs`)**: Left-clicking the system tray icon opens an animated slide-up/fade-in quick panel right above the taskbar with live active connection hero stats, mini latency sparkline, mode switcher, one-click connection cards, and quick action buttons.
+- **60fps On-Demand Animation Engine (`App/Animator.cs`)**: Zero idle CPU (`Timer` runs only during active transitions) powering smooth cubic-eased sliding pills (`SegmentedBar`), sliding toggle knobs & color morphs (`ToggleSwitch`), gliding tab underlines (`FluentTabControl`), smooth hover transitions (`RoundedButton` & `MetricCard`), animated score bars, breathing live status dot (`StatusPill`), and a 2px live-probing top shimmer on the connections card.
+- **Elevated Fluent Design**: Deeper obsidian-navy dark palette with subtle glass top-sheen gradients, Windows 11 rounded popup corners (`DWMWA_WINDOW_CORNER_PREFERENCE`), cardinal-spline glowing sparklines, active-row left accent stripe in the grid, glossy gradient tray icons, and a polished rounded right-click tray menu.
+
 ## v1.2.0 — 2026-12-17
 
 ### UI & Multi-Device Polish

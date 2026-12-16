@@ -18,6 +18,7 @@ internal sealed class Dashboard : Form
     private readonly ToolTip tips = new() { AutoPopDelay = 5000, InitialDelay = 400 };
     private readonly Dictionary<string, Icon> indicators;
     private readonly Icon? appIcon;
+    private TrayFlyout? flyout;
 
     private readonly BrandBadge brandBadge = new();
     private readonly Label heading = new() { AutoSize = true, Text = "NetSwitch" };
@@ -397,9 +398,34 @@ internal sealed class Dashboard : Form
         menu.Items.Add("Restore Original Settings", null, (_, _) => Restore());
         menu.Items.Add("Exit", null, (_, _) => Exit());
         tray.ContextMenuStrip = menu;
-        tray.DoubleClick += (_, _) => Open();
+        tray.MouseClick += (_, args) =>
+        {
+            if (args.Button == MouseButtons.Left) EnsureFlyout().ToggleNearTray();
+        };
+        tray.DoubleClick += (_, _) => { flyout?.HideImmediate(); Open(); };
 
         ApplyMetricsForDpi();
+    }
+
+    private TrayFlyout EnsureFlyout()
+    {
+        if (flyout is null || flyout.IsDisposed)
+        {
+            flyout = new TrayFlyout(
+                DisplayName,
+                Excluded,
+                Open,
+                mode => SetMode(mode),
+                SwitchFromTray,
+                EnableSwitching,
+                TogglePause,
+                () => { Open(); ShowDiagnostics(Selected()?.Adapter.Id); },
+                () => { Open(); EditSettings(); },
+                Exit);
+            flyout.ApplyTheme(palette);
+            flyout.UpdateState(snapshot, settings.Mode, armed, paused, routing.RecoveryPending);
+        }
+        return flyout;
     }
 
     private void ApplyMetricsForDpi()
@@ -487,6 +513,7 @@ internal sealed class Dashboard : Form
         activeCycle = cancellation;
         var readPaused = paused;
         var switchedThisCycle = false;
+        if (!readPaused && Visible) gridCard.IsProbing = true;
         try
         {
             var options = settings.DeepCopy();
@@ -524,6 +551,7 @@ internal sealed class Dashboard : Form
         catch (Exception error) { status = error.Message; soak?.Error(error); }
         finally
         {
+            gridCard.IsProbing = false;
             activeCycle = null;
             var delaySeconds = switchedThisCycle ? Math.Max(settings.IntervalSeconds, 8) : settings.IntervalSeconds;
             next = DateTimeOffset.UtcNow.AddSeconds(delaySeconds);
@@ -755,10 +783,10 @@ internal sealed class Dashboard : Form
             quality?.Loss is { } loss && loss >= settings.PoorLossPercent ? palette.Danger : palette.Success);
 
         // Header status pills
-        if (paused) statePill.SetState("Paused", palette.TextSecondary, palette.SurfaceAlt);
-        else if (routing.RecoveryPending && !armed) statePill.SetState("Recovery Pending", palette.Warning, palette.WarningSoft);
-        else if (armed) statePill.SetState("Switching Active", palette.Success, palette.SuccessSoft);
-        else statePill.SetState("Monitoring Only", palette.Accent, palette.AccentSoft);
+        if (paused) statePill.SetState("Paused", palette.TextSecondary, palette.SurfaceAlt, pulse: false);
+        else if (routing.RecoveryPending && !armed) statePill.SetState("Recovery Pending", palette.Warning, palette.WarningSoft, pulse: true);
+        else if (armed) statePill.SetState("Switching Active", palette.Success, palette.SuccessSoft, pulse: true);
+        else statePill.SetState("Monitoring Only", palette.Accent, palette.AccentSoft, pulse: false);
 
         if (snapshot?.Overlay == true)
         {
@@ -801,6 +829,8 @@ internal sealed class Dashboard : Form
         var rawTip = $"{(soak is null ? "NetSwitch" : "NetSwitch test")} • {key} • {name}{latPart}";
         var safeTip = rawTip.Length > 63 ? rawTip[..62] + "…" : rawTip;
         if (tray.Text != safeTip) tray.Text = safeTip;
+        if (flyout is { IsDisposed: false, Visible: true })
+            flyout.UpdateState(snapshot, settings.Mode, armed, paused, routing.RecoveryPending);
     }
 
     private Color HealthColor(Health? statusValue, bool isPaused) =>
@@ -861,6 +891,12 @@ internal sealed class Dashboard : Form
         if (e.ColumnIndex == 0)
         {
             FillRowBg();
+            if (item.Adapter.Id == snapshot?.Active)
+            {
+                using var barPath = UiDraw.RoundedRect(new Rectangle(e.CellBounds.X + 2, e.CellBounds.Y + 8, 3, Math.Max(10, e.CellBounds.Height - 16)), 2);
+                using var barBrush = new SolidBrush(palette.AccentLight);
+                e.Graphics!.FillPath(barBrush, barPath);
+            }
             var iconDim = ThemePalette.Scale(this, 20);
             var iconX = e.CellBounds.X + ThemePalette.Scale(this, 10);
             var iconRect = new Rectangle(iconX, e.CellBounds.Y + (e.CellBounds.Height - iconDim) / 2, iconDim, iconDim);
@@ -1308,6 +1344,7 @@ internal sealed class Dashboard : Form
 
         if (tray.ContextMenuStrip is not null) ThemePalette.StyleMenu(tray.ContextMenuStrip, palette);
         ThemePalette.StyleMenu(gridMenu, palette);
+        if (flyout is { IsDisposed: false }) flyout.ApplyTheme(palette);
 
         DrawSummary();
         Invalidate(true);
@@ -1330,12 +1367,17 @@ internal sealed class Dashboard : Form
     {
         using var bitmap = new Bitmap(32, 32);
         using var graphic = Graphics.FromImage(bitmap);
-        using var fill = new SolidBrush(color);
-        using var pen = new Pen(Color.White, 2.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         graphic.SmoothingMode = SmoothingMode.AntiAlias;
-        graphic.FillEllipse(fill, 2, 2, 28, 28);
-        graphic.DrawLines(pen, [new Point(7, 13), new Point(24, 13), new Point(20, 9)]);
-        graphic.DrawLines(pen, [new Point(25, 19), new Point(8, 19), new Point(12, 23)]);
+        var rect = new Rectangle(1, 1, 29, 29);
+        var lighter = Color.FromArgb(255, Math.Min(255, color.R + 28), Math.Min(255, color.G + 28), Math.Min(255, color.B + 28));
+        var darker = Color.FromArgb(255, Math.Max(0, color.R - 24), Math.Max(0, color.G - 24), Math.Max(0, color.B - 24));
+        using var fill = new LinearGradientBrush(rect, lighter, darker, LinearGradientMode.ForwardDiagonal);
+        using var ring = new Pen(Color.FromArgb(115, Color.White), 1.4f);
+        using var pen = new Pen(Color.White, 2.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        graphic.FillEllipse(fill, rect);
+        graphic.DrawEllipse(ring, rect);
+        graphic.DrawLines(pen, [new Point(8, 13), new Point(23, 13), new Point(19, 9)]);
+        graphic.DrawLines(pen, [new Point(24, 19), new Point(9, 19), new Point(13, 23)]);
         var handle = bitmap.GetHicon();
         try { return (Icon)Icon.FromHandle(handle).Clone(); }
         finally { DestroyIcon(handle); }
@@ -1399,6 +1441,7 @@ internal sealed class Dashboard : Form
         clock.Dispose();
         monitor.Dispose();
         tips.Dispose();
+        flyout?.Dispose();
         tray.Visible = false;
         tray.ContextMenuStrip?.Dispose();
         tray.Dispose();

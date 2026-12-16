@@ -39,7 +39,9 @@ internal static class UiDraw
         var rect = new Rectangle(x, y, width, height);
         using var path = RoundedRect(rect, height / 2);
         using var brush = new SolidBrush(fill);
+        using var ring = new Pen(Color.FromArgb(45, foreground), 1f);
         g.FillPath(brush, path);
+        g.DrawPath(ring, path);
         TextRenderer.DrawText(g, text, font, rect, foreground,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
@@ -140,11 +142,19 @@ internal sealed class BrandBadge : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Parent?.BackColor ?? palette.Canvas);
+        var clearBg = Parent is { BackColor.A: 255 } p ? p.BackColor : palette.Canvas;
+        g.Clear(clearBg);
         var rect = new Rectangle(1, 1, Width - 2, Height - 2);
-        using var path = UiDraw.RoundedRect(rect, Math.Max(6, Width / 4));
+        var radius = Math.Max(7, Width / 4);
+        using var path = UiDraw.RoundedRect(rect, radius);
         using var grad = new LinearGradientBrush(rect, palette.Accent, palette.Info, LinearGradientMode.ForwardDiagonal);
         g.FillPath(grad, path);
+
+        // Subtle glass specular sheen on top half
+        var sheenRect = new Rectangle(rect.X + 1, rect.Y + 1, rect.Width - 2, rect.Height / 2);
+        using var sheenPath = UiDraw.RoundedRect(sheenRect, Math.Max(4, radius - 2));
+        using var sheen = new LinearGradientBrush(sheenRect, Color.FromArgb(65, Color.White), Color.FromArgb(0, Color.White), LinearGradientMode.Vertical);
+        g.FillPath(sheen, sheenPath);
 
         var s = Width / 32f;
         using var pen = new Pen(Color.White, Math.Max(1.8f, 2.2f * s)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
@@ -156,14 +166,56 @@ internal sealed class BrandBadge : Control
 internal sealed class CardPanel : Panel
 {
     private ThemePalette palette = ThemePalette.DarkTheme;
+    private bool probing;
+    private float shimmerPhase;
+    private System.Windows.Forms.Timer? shimmerTimer;
+
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal int Radius { get; set; } = 10;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal bool IsProbing
+    {
+        get => probing;
+        set
+        {
+            if (probing == value) return;
+            probing = value;
+            if (probing && Visible)
+            {
+                shimmerTimer ??= CreateShimmerTimer();
+                shimmerTimer.Start();
+            }
+            else
+            {
+                shimmerTimer?.Stop();
+                shimmerPhase = 0f;
+            }
+            Invalidate();
+        }
+    }
 
     internal CardPanel()
     {
         DoubleBuffered = true;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         Padding = new(14, 12, 14, 12);
+    }
+
+    private System.Windows.Forms.Timer CreateShimmerTimer()
+    {
+        var t = new System.Windows.Forms.Timer { Interval = 24 };
+        t.Tick += (_, _) =>
+        {
+            if (!Visible || !probing || FindForm() is { Visible: false } or { WindowState: FormWindowState.Minimized })
+            {
+                t.Stop();
+                return;
+            }
+            shimmerPhase = (shimmerPhase + 0.032f) % 1.4f;
+            Invalidate(new Rectangle(0, 0, Width, 6));
+        };
+        return t;
     }
 
     internal void ApplyTheme(ThemePalette theme)
@@ -176,15 +228,53 @@ internal sealed class CardPanel : Panel
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
         var parentBg = Parent?.BackColor ?? palette.Canvas;
-        e.Graphics.Clear(parentBg);
+        g.Clear(parentBg);
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-        using var path = UiDraw.RoundedRect(rect, ThemePalette.Scale(this, Radius));
-        using var fill = new SolidBrush(palette.Surface);
+        var r = ThemePalette.Scale(this, Radius);
+        using var path = UiDraw.RoundedRect(rect, r);
+        using (var fill = new LinearGradientBrush(rect, palette.SurfaceSheen, palette.Surface, LinearGradientMode.Vertical))
+            g.FillPath(fill, path);
+
+        // Subtle inner top highlight for glass depth
+        if (palette.Dark && Width > 24)
+        {
+            using var topSheen = new Pen(Color.FromArgb(24, Color.White), 1f);
+            g.DrawLine(topSheen, r, 1, Width - r, 1);
+        }
+
         using var border = new Pen(palette.Border, 1f);
-        e.Graphics.FillPath(fill, path);
-        e.Graphics.DrawPath(border, path);
+        g.DrawPath(border, path);
+
+        // Animated 2px live-probing sweep shimmer along the top edge
+        if (probing && Width > 60)
+        {
+            var barW = Math.Max(60, Width / 4);
+            var x = (int)((Width + barW) * (shimmerPhase / 1.4f)) - barW;
+            var clipRect = new Rectangle(r, 1, Math.Max(10, Width - r * 2), 3);
+            var prevClip = g.Clip;
+            g.SetClip(clipRect);
+            var sweepRect = new Rectangle(x, 1, barW, 3);
+            using var sweep = new LinearGradientBrush(sweepRect,
+                Color.FromArgb(0, palette.Accent),
+                Color.FromArgb(220, palette.AccentLight), LinearGradientMode.Horizontal);
+            var blend = new ColorBlend
+            {
+                Colors = [Color.FromArgb(0, palette.Accent), Color.FromArgb(230, palette.AccentLight), Color.FromArgb(0, palette.Accent)],
+                Positions = [0f, 0.5f, 1f]
+            };
+            sweep.InterpolationColors = blend;
+            g.FillRectangle(sweep, sweepRect);
+            g.Clip = prevClip;
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) shimmerTimer?.Dispose();
+        base.Dispose(disposing);
     }
 }
 
@@ -193,6 +283,22 @@ internal sealed class StatusPill : Control
     private Color fill = ThemePalette.DarkTheme.AccentSoft;
     private Color accent = ThemePalette.DarkTheme.Accent;
     private string label = "";
+    private bool pulseEnabled;
+    private float pulsePhase;
+    private System.Windows.Forms.Timer? pulseTimer;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal bool PulseEnabled
+    {
+        get => pulseEnabled;
+        set
+        {
+            if (pulseEnabled == value) return;
+            pulseEnabled = value;
+            UpdatePulseTimer();
+            Invalidate();
+        }
+    }
 
     internal StatusPill()
     {
@@ -204,8 +310,45 @@ internal sealed class StatusPill : Control
         BackColor = Color.Transparent;
     }
 
-    internal void SetState(string text, Color dotColor, Color background)
+    private void UpdatePulseTimer()
     {
+        if (pulseEnabled && Visible)
+        {
+            pulseTimer ??= CreatePulseTimer();
+            if (!pulseTimer.Enabled) pulseTimer.Start();
+        }
+        else
+        {
+            pulseTimer?.Stop();
+            pulsePhase = 0f;
+        }
+    }
+
+    private System.Windows.Forms.Timer CreatePulseTimer()
+    {
+        var t = new System.Windows.Forms.Timer { Interval = 40 };
+        t.Tick += (_, _) =>
+        {
+            if (!Visible || !pulseEnabled || FindForm() is { Visible: false } or { WindowState: FormWindowState.Minimized })
+            {
+                t.Stop();
+                return;
+            }
+            pulsePhase = (pulsePhase + 0.055f) % 1f;
+            Invalidate();
+        };
+        return t;
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        UpdatePulseTimer();
+    }
+
+    internal void SetState(string text, Color dotColor, Color background, bool pulse = false)
+    {
+        PulseEnabled = pulse;
         var size = TextRenderer.MeasureText(text, Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix);
         var targetH = Math.Max(ThemePalette.Scale(this, 26), size.Height + ThemePalette.Scale(this, 10));
         var targetW = Math.Max(ThemePalette.Scale(this, 88), size.Width + ThemePalette.Scale(this, 32));
@@ -224,17 +367,37 @@ internal sealed class StatusPill : Control
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
         using var path = UiDraw.RoundedRect(rect, Height / 2);
         using var bg = new SolidBrush(fill);
-        using var ring = new Pen(Color.FromArgb(65, accent), 1f);
+        using var ring = new Pen(Color.FromArgb(75, accent), 1f);
         using var dot = new SolidBrush(accent);
         e.Graphics.FillPath(bg, path);
         e.Graphics.DrawPath(ring, path);
+
         var dotSize = ThemePalette.Scale(this, 7);
         var dotX = ThemePalette.Scale(this, 10);
-        e.Graphics.FillEllipse(dot, dotX, (Height - dotSize) / 2, dotSize, dotSize);
+        var dotY = (Height - dotSize) / 2f;
+
+        if (pulseEnabled)
+        {
+            var expand = pulsePhase * ThemePalette.Scale(this, 7);
+            var alpha = (int)Math.Round((1f - pulsePhase) * 110);
+            if (alpha > 4)
+            {
+                using var halo = new SolidBrush(Color.FromArgb(alpha, accent));
+                e.Graphics.FillEllipse(halo, dotX - expand / 2f, dotY - expand / 2f, dotSize + expand, dotSize + expand);
+            }
+        }
+
+        e.Graphics.FillEllipse(dot, dotX, dotY, dotSize, dotSize);
         var textX = dotX + dotSize + ThemePalette.Scale(this, 6);
         var textRect = new Rectangle(textX, 0, Math.Max(10, Width - textX - ThemePalette.Scale(this, 8)), Height);
         TextRenderer.DrawText(e.Graphics, label, Font, textRect, accent,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) pulseTimer?.Dispose();
+        base.Dispose(disposing);
     }
 }
 
@@ -246,7 +409,10 @@ internal sealed class MetricCard : Control
     private string secondary = "";
     private Color stripe = ThemePalette.DarkTheme.Accent;
     private int? progress;
-    private bool hovered;
+    private float displayedProgress;
+    private float hoverT;
+    private readonly object hoverAnimKey = new();
+    private readonly object progressAnimKey = new();
     private readonly Font titleFont = new("Segoe UI Semibold", 8f);
     private readonly Font primaryFont = new("Segoe UI Semibold", 14f);
     private readonly Font secondaryFont = new("Segoe UI", 8.25f);
@@ -273,23 +439,61 @@ internal sealed class MetricCard : Control
         primary = value;
         secondary = detail;
         stripe = accentColor;
+        var prevProgress = progress;
         progress = progressPercent;
+        if (progressPercent is { } target)
+        {
+            var start = prevProgress.HasValue ? displayedProgress : target;
+            if (Math.Abs(start - target) < 0.5f || !Visible)
+                displayedProgress = target;
+            else
+            {
+                UiAnimator.Run(progressAnimKey, 260, t =>
+                {
+                    if (IsDisposed) return;
+                    displayedProgress = UiAnimator.Lerp(start, target, t);
+                    Invalidate();
+                });
+            }
+        }
         Invalidate();
     }
 
-    protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        var start = hoverT;
+        UiAnimator.Run(hoverAnimKey, 150, t => { if (!IsDisposed) { hoverT = UiAnimator.Lerp(start, 1f, t); Invalidate(); } });
+        base.OnMouseEnter(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        var start = hoverT;
+        UiAnimator.Run(hoverAnimKey, 180, t => { if (!IsDisposed) { hoverT = UiAnimator.Lerp(start, 0f, t); Invalidate(); } });
+        base.OnMouseLeave(e);
+    }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Parent?.BackColor ?? palette.Canvas);
+        var clearBg = Parent is { BackColor.A: 255 } p ? p.BackColor : palette.Canvas;
+        g.Clear(clearBg);
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-        using var path = UiDraw.RoundedRect(rect, ThemePalette.Scale(this, 10));
-        using var fill = new SolidBrush(palette.Surface);
-        using var border = new Pen(hovered ? palette.BorderHover : palette.Border, 1f);
-        g.FillPath(fill, path);
+        var r = ThemePalette.Scale(this, 10);
+        using var path = UiDraw.RoundedRect(rect, r);
+        var topColor = UiAnimator.LerpColor(palette.SurfaceSheen, palette.SurfaceHover, hoverT * 0.45f);
+        using (var fill = new LinearGradientBrush(rect, topColor, palette.Surface, LinearGradientMode.Vertical))
+            g.FillPath(fill, path);
+
+        if (palette.Dark && Width > 24)
+        {
+            using var topSheen = new Pen(Color.FromArgb((int)(20 + 25 * hoverT), Color.White), 1f);
+            g.DrawLine(topSheen, r, 1, Width - r, 1);
+        }
+
+        var borderColor = UiAnimator.LerpColor(palette.Border, palette.BorderHover, hoverT);
+        using var border = new Pen(borderColor, 1f);
         g.DrawPath(border, path);
 
         var padX = ThemePalette.Scale(this, 13);
@@ -297,7 +501,7 @@ internal sealed class MetricCard : Control
         var barPadY = Math.Max(10, Height / 6);
         var barRect = new Rectangle(1, barPadY, barW, Math.Max(12, Height - barPadY * 2));
         using var barPath = UiDraw.RoundedRect(barRect, barW);
-        using var barBrush = new SolidBrush(stripe);
+        using var barBrush = new LinearGradientBrush(barRect, stripe, Color.FromArgb(165, stripe), LinearGradientMode.Vertical);
         g.FillPath(barBrush, barPath);
 
         var titleH = Math.Max(14, (int)(Height * 0.22));
@@ -308,7 +512,7 @@ internal sealed class MetricCard : Control
         TextRenderer.DrawText(g, title.ToUpperInvariant(), titleFont, titleRect, palette.TextSecondary,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-        if (progress is { } pct)
+        if (progress is not null)
         {
             var barH = Math.Max(4, ThemePalette.Scale(this, 5));
             var subY = Height - subH - Math.Max(4, topY / 2);
@@ -321,9 +525,10 @@ internal sealed class MetricCard : Control
             using var trackPath = UiDraw.RoundedRect(track, barH / 2);
             using var trackBrush = new SolidBrush(palette.Border);
             g.FillPath(trackBrush, trackPath);
-            var fillW = Math.Max(barH, (int)Math.Round(track.Width * Math.Clamp(pct, 0, 100) / 100.0));
+            var fillW = Math.Max(barH, (int)Math.Round(track.Width * Math.Clamp(displayedProgress, 0f, 100f) / 100.0));
             using var fillPath = UiDraw.RoundedRect(new Rectangle(track.X, track.Y, fillW, track.Height), barH / 2);
-            g.FillPath(barBrush, fillPath);
+            using var solidBar = new SolidBrush(stripe);
+            g.FillPath(solidBar, fillPath);
 
             var subRect = new Rectangle(padX, subY, Math.Max(20, Width - padX - 8), subH);
             TextRenderer.DrawText(g, secondary, secondaryFont, subRect, palette.TextSecondary,
@@ -344,7 +549,14 @@ internal sealed class MetricCard : Control
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { titleFont.Dispose(); primaryFont.Dispose(); secondaryFont.Dispose(); }
+        if (disposing)
+        {
+            UiAnimator.Cancel(hoverAnimKey);
+            UiAnimator.Cancel(progressAnimKey);
+            titleFont.Dispose();
+            primaryFont.Dispose();
+            secondaryFont.Dispose();
+        }
         base.Dispose(disposing);
     }
 }
@@ -392,12 +604,19 @@ internal sealed class LatencySparkline : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Parent?.BackColor ?? palette.Canvas);
+        var clearBg = Parent is { BackColor.A: 255 } p ? p.BackColor : palette.Canvas;
+        g.Clear(clearBg);
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-        using var cardPath = UiDraw.RoundedRect(rect, ThemePalette.Scale(this, 10));
-        using var fill = new SolidBrush(palette.Surface);
+        var r = ThemePalette.Scale(this, 10);
+        using var cardPath = UiDraw.RoundedRect(rect, r);
+        using (var fill = new LinearGradientBrush(rect, palette.SurfaceSheen, palette.Surface, LinearGradientMode.Vertical))
+            g.FillPath(fill, cardPath);
+        if (palette.Dark && Width > 24)
+        {
+            using var topSheen = new Pen(Color.FromArgb(20, Color.White), 1f);
+            g.DrawLine(topSheen, r, 1, Width - r, 1);
+        }
         using var border = new Pen(palette.Border, 1f);
-        g.FillPath(fill, cardPath);
         g.DrawPath(border, cardPath);
 
         var pad = ThemePalette.Scale(this, 12);
@@ -412,7 +631,6 @@ internal sealed class LatencySparkline : Control
         var plotBottom = Height - footerH - 8;
         var plot = new Rectangle(pad, plotTop, Math.Max(20, Width - pad * 2), Math.Max(14, plotBottom - plotTop));
 
-        // Subtle horizontal guide lines
         using (var guidePen = new Pen(Color.FromArgb(palette.Dark ? 36 : 45, palette.Border), 1f) { DashStyle = DashStyle.Dot })
         {
             g.DrawLine(guidePen, plot.Left, plot.Top, plot.Right, plot.Top);
@@ -438,25 +656,39 @@ internal sealed class LatencySparkline : Control
         }
 
         if (points.Count < 2) return;
+        var pts = points.ToArray();
         using var areaPath = new GraphicsPath();
-        areaPath.AddLines(points.ToArray());
-        areaPath.AddLine(points[^1], new PointF(points[^1].X, plot.Bottom));
-        areaPath.AddLine(new PointF(points[^1].X, plot.Bottom), new PointF(points[0].X, plot.Bottom));
+        if (pts.Length >= 3) areaPath.AddCurve(pts, 0.35f);
+        else areaPath.AddLines(pts);
+        areaPath.AddLine(pts[^1], new PointF(pts[^1].X, plot.Bottom));
+        areaPath.AddLine(new PointF(pts[^1].X, plot.Bottom), new PointF(pts[0].X, plot.Bottom));
         areaPath.CloseFigure();
 
         using var gradient = new LinearGradientBrush(plot,
-            Color.FromArgb(palette.Dark ? 90 : 60, palette.Accent),
+            Color.FromArgb(palette.Dark ? 105 : 68, palette.Accent),
             Color.FromArgb(4, palette.Accent), LinearGradientMode.Vertical);
         g.FillPath(gradient, areaPath);
 
-        using var linePen = new Pen(palette.Accent, 2f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
-        g.DrawLines(linePen, points.ToArray());
+        using var glowPen = new Pen(Color.FromArgb(50, palette.AccentLight), 4.5f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var linePen = new Pen(palette.AccentLight, 2f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
+        if (pts.Length >= 3)
+        {
+            g.DrawCurve(glowPen, pts, 0.35f);
+            g.DrawCurve(linePen, pts, 0.35f);
+        }
+        else
+        {
+            g.DrawLines(glowPen, pts);
+            g.DrawLines(linePen, pts);
+        }
 
-        var last = points[^1];
-        using var haloBrush = new SolidBrush(Color.FromArgb(65, palette.Accent));
-        using var dotBrush = new SolidBrush(palette.Accent);
-        g.FillEllipse(haloBrush, last.X - 6f, last.Y - 6f, 12f, 12f);
-        g.FillEllipse(dotBrush, last.X - 3.2f, last.Y - 3.2f, 6.4f, 6.4f);
+        var last = pts[^1];
+        using var outerHalo = new SolidBrush(Color.FromArgb(45, palette.AccentLight));
+        using var innerHalo = new SolidBrush(Color.FromArgb(110, palette.AccentLight));
+        using var dotBrush = new SolidBrush(Color.White);
+        g.FillEllipse(outerHalo, last.X - 7.5f, last.Y - 7.5f, 15f, 15f);
+        g.FillEllipse(innerHalo, last.X - 4.5f, last.Y - 4.5f, 9f, 9f);
+        g.FillEllipse(dotBrush, last.X - 2.2f, last.Y - 2.2f, 4.4f, 4.4f);
     }
 
     protected override void Dispose(bool disposing)
@@ -470,8 +702,9 @@ internal sealed class RoundedButton : Button
 {
     private ThemePalette palette = ThemePalette.DarkTheme;
     private ButtonVariant variant = ButtonVariant.Default;
-    private bool hovered;
+    private float hoverT;
     private bool pressed;
+    private readonly object animKey = new();
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     internal ButtonVariant Variant
@@ -500,8 +733,21 @@ internal sealed class RoundedButton : Button
         Invalidate();
     }
 
-    protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { hovered = false; pressed = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        var start = hoverT;
+        UiAnimator.Run(animKey, 130, t => { if (!IsDisposed) { hoverT = UiAnimator.Lerp(start, 1f, t); Invalidate(); } });
+        base.OnMouseEnter(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        pressed = false;
+        var start = hoverT;
+        UiAnimator.Run(animKey, 160, t => { if (!IsDisposed) { hoverT = UiAnimator.Lerp(start, 0f, t); Invalidate(); } });
+        base.OnMouseLeave(e);
+    }
+
     protected override void OnMouseDown(MouseEventArgs e) { pressed = true; Invalidate(); base.OnMouseDown(e); }
     protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
 
@@ -509,15 +755,16 @@ internal sealed class RoundedButton : Button
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Parent?.BackColor ?? palette.Canvas);
+        var clearBg = Parent is { BackColor.A: 255 } p ? p.BackColor : palette.Canvas;
+        g.Clear(clearBg);
 
         Color bg, fg, border;
+        var usePrimaryGradient = false;
         if (!Enabled && variant == ButtonVariant.Success)
         {
-            // Keep active-state emerald badge crisp and legible even when non-clickable.
             bg = palette.SuccessSoft;
             fg = palette.Success;
-            border = Color.FromArgb(140, palette.Success);
+            border = Color.FromArgb(145, palette.Success);
         }
         else if (!Enabled)
         {
@@ -527,36 +774,68 @@ internal sealed class RoundedButton : Button
         }
         else
         {
-            (bg, fg, border) = variant switch
+            switch (variant)
             {
-                ButtonVariant.Primary => (pressed ? palette.AccentHover : hovered ? palette.AccentHover : palette.Accent,
-                    Color.White, palette.Accent),
-                ButtonVariant.Success => (palette.SuccessSoft, palette.Success, palette.Success),
-                ButtonVariant.Danger => (hovered ? palette.Danger : palette.DangerSoft,
-                    hovered ? Color.White : palette.Danger, palette.Danger),
-                _ => (pressed ? palette.Border : hovered ? palette.SurfaceHover : palette.Surface,
-                    palette.TextPrimary, hovered ? palette.BorderHover : palette.Border)
-            };
+                case ButtonVariant.Primary:
+                    usePrimaryGradient = !pressed;
+                    bg = pressed ? palette.AccentHover : UiAnimator.LerpColor(palette.Accent, palette.AccentHover, hoverT);
+                    fg = Color.White;
+                    border = palette.AccentLight;
+                    break;
+                case ButtonVariant.Success:
+                    bg = palette.SuccessSoft;
+                    fg = palette.Success;
+                    border = palette.Success;
+                    break;
+                case ButtonVariant.Danger:
+                    bg = UiAnimator.LerpColor(palette.DangerSoft, palette.Danger, hoverT);
+                    fg = UiAnimator.LerpColor(palette.Danger, Color.White, hoverT);
+                    border = palette.Danger;
+                    break;
+                default:
+                    bg = pressed ? palette.Border : UiAnimator.LerpColor(palette.Surface, palette.SurfaceHover, hoverT);
+                    fg = palette.TextPrimary;
+                    border = UiAnimator.LerpColor(palette.Border, palette.BorderHover, hoverT);
+                    break;
+            }
         }
 
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
         using var path = UiDraw.RoundedRect(rect, ThemePalette.Scale(this, 7));
-        using var fill = new SolidBrush(bg);
+        if (usePrimaryGradient)
+        {
+            var top = UiAnimator.LerpColor(palette.AccentLight, palette.Accent, hoverT * 0.5f);
+            using var grad = new LinearGradientBrush(rect, top, bg, LinearGradientMode.Vertical);
+            g.FillPath(grad, path);
+        }
+        else
+        {
+            using var fill = new SolidBrush(bg);
+            g.FillPath(fill, path);
+        }
+
         using var pen = new Pen(border, 1f);
-        g.FillPath(fill, path);
         g.DrawPath(pen, path);
 
         TextRenderer.DrawText(g, Text, Font, rect, fg,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) UiAnimator.Cancel(animKey);
+        base.Dispose(disposing);
     }
 }
 
 internal sealed class SegmentedBar : Control
 {
     private ThemePalette palette = ThemePalette.DarkTheme;
-    private string[] items = [];
+    private readonly string[] items;
     private int selectedIndex;
+    private float animatedIndex;
     private int hoveredIndex = -1;
+    private readonly object animKey = new();
 
     internal event EventHandler? SelectedIndexChanged;
 
@@ -568,8 +847,22 @@ internal sealed class SegmentedBar : Control
         {
             var clamped = items.Length == 0 ? -1 : Math.Clamp(value, 0, items.Length - 1);
             if (selectedIndex == clamped) return;
+            var start = animatedIndex;
             selectedIndex = clamped;
-            Invalidate();
+            if (!Visible || clamped < 0)
+            {
+                animatedIndex = Math.Max(0, clamped);
+                Invalidate();
+            }
+            else
+            {
+                UiAnimator.Run(animKey, 220, t =>
+                {
+                    if (IsDisposed) return;
+                    animatedIndex = UiAnimator.Lerp(start, clamped, t);
+                    Invalidate();
+                });
+            }
             SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
         }
     }
@@ -644,7 +937,8 @@ internal sealed class SegmentedBar : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Parent?.BackColor ?? palette.Canvas);
+        var clearBg = Parent is { BackColor.A: 255 } p ? p.BackColor : palette.Canvas;
+        g.Clear(clearBg);
 
         var outer = new Rectangle(0, 0, Width - 1, Height - 1);
         using var outerPath = UiDraw.RoundedRect(outer, ThemePalette.Scale(this, 8));
@@ -653,29 +947,42 @@ internal sealed class SegmentedBar : Control
         g.FillPath(bg, outerPath);
         g.DrawPath(border, outerPath);
 
+        // Hover pill on inactive segment
+        if (hoveredIndex >= 0 && hoveredIndex != selectedIndex && hoveredIndex < items.Length)
+        {
+            var hoverRect = SegmentRect(hoveredIndex);
+            using var hoverPill = UiDraw.RoundedRect(hoverRect, ThemePalette.Scale(this, 6));
+            using var hoverBrush = new SolidBrush(palette.SurfaceHover);
+            g.FillPath(hoverBrush, hoverPill);
+        }
+
+        // Smoothly sliding active pill
+        if (items.Length > 0 && selectedIndex >= 0)
+        {
+            var inner = new Rectangle(3, 3, Math.Max(1, Width - 6), Math.Max(1, Height - 6));
+            var segW = (float)inner.Width / items.Length;
+            var pillX = (int)Math.Round(inner.X + animatedIndex * segW);
+            var pillW = (int)Math.Round(segW);
+            var pillRect = new Rectangle(pillX, inner.Y, Math.Max(12, pillW), inner.Height);
+            using var pillPath = UiDraw.RoundedRect(pillRect, ThemePalette.Scale(this, 6));
+            using var pillGrad = new LinearGradientBrush(pillRect, palette.AccentLight, palette.Accent, LinearGradientMode.Vertical);
+            g.FillPath(pillGrad, pillPath);
+        }
+
         for (var i = 0; i < items.Length; i++)
         {
             var rect = SegmentRect(i);
-            if (i == selectedIndex)
-            {
-                using var pill = UiDraw.RoundedRect(rect, ThemePalette.Scale(this, 6));
-                using var pillBrush = new SolidBrush(palette.Accent);
-                g.FillPath(pillBrush, pill);
-                TextRenderer.DrawText(g, items[i], Font, rect, Color.White,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            }
-            else
-            {
-                if (i == hoveredIndex)
-                {
-                    using var hoverPill = UiDraw.RoundedRect(rect, ThemePalette.Scale(this, 6));
-                    using var hoverBrush = new SolidBrush(palette.SurfaceHover);
-                    g.FillPath(hoverBrush, hoverPill);
-                }
-                TextRenderer.DrawText(g, items[i], Font, rect, palette.TextSecondary,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            }
+            var dist = Math.Clamp(1f - Math.Abs(animatedIndex - i), 0f, 1f);
+            var textColor = UiAnimator.LerpColor(palette.TextSecondary, Color.White, dist);
+            TextRenderer.DrawText(g, items[i], Font, rect, textColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) UiAnimator.Cancel(animKey);
+        base.Dispose(disposing);
     }
 }
 
@@ -683,6 +990,8 @@ internal sealed class ToggleSwitch : CheckBox
 {
     private ThemePalette palette = ThemePalette.DarkTheme;
     private bool hovered;
+    private float thumbPos;
+    private readonly object animKey = new();
 
     internal ToggleSwitch()
     {
@@ -704,6 +1013,27 @@ internal sealed class ToggleSwitch : CheckBox
         Invalidate();
     }
 
+    protected override void OnCheckedChanged(EventArgs e)
+    {
+        var target = Checked ? 1f : 0f;
+        if (!Visible)
+        {
+            thumbPos = target;
+            Invalidate();
+        }
+        else
+        {
+            var start = thumbPos;
+            UiAnimator.Run(animKey, 180, t =>
+            {
+                if (IsDisposed) return;
+                thumbPos = UiAnimator.Lerp(start, target, t);
+                Invalidate();
+            });
+        }
+        base.OnCheckedChanged(e);
+    }
+
     protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
 
@@ -713,24 +1043,28 @@ internal sealed class ToggleSwitch : CheckBox
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Parent?.BackColor ?? palette.Surface);
 
-        var trackW = ThemePalette.Scale(this, 40);
+        var trackW = ThemePalette.Scale(this, 42);
         var trackH = ThemePalette.Scale(this, 22);
         var trackY = (Height - trackH) / 2;
         var trackRect = new Rectangle(1, trackY, trackW, trackH);
         using var trackPath = UiDraw.RoundedRect(trackRect, trackH / 2);
 
-        var trackColor = Checked
-            ? (hovered ? palette.AccentHover : palette.Accent)
-            : (hovered ? palette.SurfaceHover : palette.SurfaceAlt);
+        var offColor = hovered ? palette.SurfaceHover : palette.SurfaceAlt;
+        var onColor = hovered ? palette.AccentHover : palette.Accent;
+        var trackColor = UiAnimator.LerpColor(offColor, onColor, thumbPos);
+        var borderColor = UiAnimator.LerpColor(palette.BorderHover, palette.AccentLight, thumbPos);
         using var trackBrush = new SolidBrush(trackColor);
-        using var trackPen = new Pen(Checked ? palette.Accent : palette.BorderHover, 1f);
+        using var trackPen = new Pen(borderColor, 1f);
         g.FillPath(trackBrush, trackPath);
         g.DrawPath(trackPen, trackPath);
 
         var knobPad = ThemePalette.Scale(this, 3);
         var knobSize = trackH - knobPad * 2;
-        var knobX = Checked ? trackRect.Right - knobPad - knobSize : trackRect.Left + knobPad;
-        using var knobBrush = new SolidBrush(Checked ? Color.White : palette.TextSecondary);
+        var leftX = trackRect.Left + knobPad;
+        var rightX = trackRect.Right - knobPad - knobSize;
+        var knobX = UiAnimator.Lerp(leftX, rightX, thumbPos);
+        var knobColor = UiAnimator.LerpColor(palette.TextSecondary, Color.White, thumbPos);
+        using var knobBrush = new SolidBrush(knobColor);
         g.FillEllipse(knobBrush, knobX, trackY + knobPad, knobSize, knobSize);
 
         var textX = trackRect.Right + ThemePalette.Scale(this, 10);
@@ -738,12 +1072,23 @@ internal sealed class ToggleSwitch : CheckBox
         TextRenderer.DrawText(g, Text, Font, textRect, Enabled ? palette.TextPrimary : palette.TextMuted,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
     }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) UiAnimator.Cancel(animKey);
+        base.Dispose(disposing);
+    }
 }
 
 internal sealed class FluentTabControl : TabControl
 {
     private ThemePalette palette = ThemePalette.DarkTheme;
     private readonly Font tabFont = new("Segoe UI Semibold", 9.25f);
+    private float indicatorX;
+    private float indicatorW;
+    private bool indicatorReady;
+    private int hoveredTab = -1;
+    private readonly object animKey = new();
 
     internal FluentTabControl()
     {
@@ -764,7 +1109,64 @@ internal sealed class FluentTabControl : TabControl
             page.BackColor = theme.Canvas;
             page.ForeColor = theme.TextPrimary;
         }
+        SyncIndicatorImmediate();
         Invalidate();
+    }
+
+    private void SyncIndicatorImmediate()
+    {
+        if (SelectedIndex >= 0 && SelectedIndex < TabCount && IsHandleCreated)
+        {
+            var r = GetTabRect(SelectedIndex);
+            indicatorX = r.X + 12;
+            indicatorW = Math.Max(12, r.Width - 24);
+            indicatorReady = true;
+        }
+    }
+
+    protected override void OnSelectedIndexChanged(EventArgs e)
+    {
+        if (SelectedIndex >= 0 && SelectedIndex < TabCount && IsHandleCreated)
+        {
+            var r = GetTabRect(SelectedIndex);
+            var targetX = r.X + 12f;
+            var targetW = Math.Max(12f, r.Width - 24f);
+            if (!Visible || !indicatorReady)
+            {
+                indicatorX = targetX;
+                indicatorW = targetW;
+                indicatorReady = true;
+                Invalidate();
+            }
+            else
+            {
+                var startX = indicatorX;
+                var startW = indicatorW;
+                UiAnimator.Run(animKey, 220, t =>
+                {
+                    if (IsDisposed) return;
+                    indicatorX = UiAnimator.Lerp(startX, targetX, t);
+                    indicatorW = UiAnimator.Lerp(startW, targetW, t);
+                    Invalidate();
+                });
+            }
+        }
+        base.OnSelectedIndexChanged(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        var hit = -1;
+        for (var i = 0; i < TabCount; i++)
+            if (GetTabRect(i).Contains(e.Location)) { hit = i; break; }
+        if (hit != hoveredTab) { hoveredTab = hit; Invalidate(); }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        if (hoveredTab != -1) { hoveredTab = -1; Invalidate(); }
+        base.OnMouseLeave(e);
     }
 
     public override Rectangle DisplayRectangle
@@ -782,6 +1184,8 @@ internal sealed class FluentTabControl : TabControl
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(palette.Canvas);
 
+        if (!indicatorReady) SyncIndicatorImmediate();
+
         var stripBottom = ItemSize.Height + 2;
         using (var line = new Pen(palette.Border, 1f))
             g.DrawLine(line, 0, stripBottom, Width, stripBottom);
@@ -790,28 +1194,36 @@ internal sealed class FluentTabControl : TabControl
         {
             var rect = GetTabRect(i);
             var selected = i == SelectedIndex;
-            if (selected)
+            if (selected || i == hoveredTab)
             {
                 var bgRect = new Rectangle(rect.X + 2, rect.Y + 2, Math.Max(10, rect.Width - 4), Math.Max(10, rect.Height - 2));
                 using var path = UiDraw.RoundedRect(bgRect, ThemePalette.Scale(this, 6));
-                using var fill = new SolidBrush(palette.Surface);
+                using var fill = new SolidBrush(selected ? palette.Surface : palette.SurfaceAlt);
                 g.FillPath(fill, path);
-
-                var indH = Math.Max(2, ThemePalette.Scale(this, 3));
-                var indRect = new Rectangle(rect.X + 12, stripBottom - indH + 1, Math.Max(12, rect.Width - 24), indH);
-                using var indBrush = new SolidBrush(palette.Accent);
-                g.FillRectangle(indBrush, indRect);
             }
 
             TextRenderer.DrawText(g, TabPages[i].Text, tabFont, rect,
                 selected ? palette.TextPrimary : palette.TextSecondary,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
+
+        if (indicatorReady && indicatorW > 2)
+        {
+            var indH = Math.Max(2, ThemePalette.Scale(this, 3));
+            var indRect = new Rectangle((int)Math.Round(indicatorX), stripBottom - indH + 1, (int)Math.Round(indicatorW), indH);
+            using var indPath = UiDraw.RoundedRect(indRect, indH);
+            using var indBrush = new LinearGradientBrush(indRect, palette.Accent, palette.AccentLight, LinearGradientMode.Horizontal);
+            g.FillPath(indBrush, indPath);
+        }
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) tabFont.Dispose();
+        if (disposing)
+        {
+            UiAnimator.Cancel(animKey);
+            tabFont.Dispose();
+        }
         base.Dispose(disposing);
     }
 }
@@ -897,7 +1309,8 @@ internal sealed class AlertBanner : Panel
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Parent?.BackColor ?? palette.Canvas);
+        var clearBg = Parent is { BackColor.A: 255 } p ? p.BackColor : palette.Canvas;
+        g.Clear(clearBg);
         var (bg, accent) = severity switch
         {
             AlertSeverity.Danger => (palette.BannerDangerBg, palette.Danger),
@@ -994,7 +1407,6 @@ internal sealed class SmoothGrid : DataGridView
             InvalidateRow(prev);
         }
         else hoveredRow = -1;
-        base.OnMouseLeave(e);
     }
 
     protected override void OnPaint(PaintEventArgs e)

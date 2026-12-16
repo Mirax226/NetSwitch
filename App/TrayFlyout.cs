@@ -1,0 +1,478 @@
+using System.Drawing.Drawing2D;
+using NetSwitch.Core;
+
+namespace NetSwitch;
+
+internal sealed class TrayFlyout : Form
+{
+    private readonly Action onOpenDashboard;
+    private readonly Action<Mode> onSetMode;
+    private readonly Action<string> onSwitchAdapter;
+    private readonly Action onEnableSwitching;
+    private readonly Action onTogglePause;
+    private readonly Action onOpenDiagnostics;
+    private readonly Action onOpenSettings;
+    private readonly Action onExit;
+    private readonly Func<Adapter, string> displayName;
+    private readonly Func<string, bool> isExcluded;
+
+    private ThemePalette palette = ThemePalette.DarkTheme;
+    private MonitorSnapshot? snapshot;
+    private bool armed, paused;
+
+    private readonly BrandBadge brandBadge = new();
+    private readonly Label titleLabel = new() { AutoSize = true, Text = "NetSwitch" };
+    private readonly StatusPill statePill = new();
+    private readonly RoundedButton openButton = new() { Text = "Open ↗" };
+
+    private readonly CardPanel heroCard = new() { Dock = DockStyle.Fill, Padding = new(12, 10, 12, 10), Margin = new(0, 0, 0, 8) };
+    private readonly TableLayoutPanel heroLayout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new(0) };
+    private readonly Label heroName = new() { Dock = DockStyle.Top, AutoEllipsis = true };
+    private readonly Label heroSub = new() { Dock = DockStyle.Top, AutoEllipsis = true };
+    private readonly Label heroMetrics = new() { Dock = DockStyle.Top, AutoEllipsis = true };
+    private readonly LatencySparkline miniSparkline = new();
+
+    private readonly SegmentedBar modeBar = new("Smart Auto", "Priority", "Manual");
+    private readonly ConnectionListControl connectionList = new() { Dock = DockStyle.Fill };
+
+    private readonly RoundedButton armButton = new() { Text = "Enable Switching", Variant = ButtonVariant.Primary };
+    private readonly RoundedButton pauseButton = new() { Text = "Pause" };
+    private readonly RoundedButton diagButton = new() { Text = "Diag" };
+    private readonly RoundedButton settingsButton = new() { Text = "Settings" };
+    private readonly RoundedButton exitButton = new() { Text = "Exit", Variant = ButtonVariant.Danger };
+
+    private readonly Font titleFont = new("Segoe UI Bold", 12.5f, FontStyle.Bold);
+    private readonly Font heroNameFont = new("Segoe UI Semibold", 12f);
+    private readonly Font heroSubFont = new("Segoe UI", 8.25f);
+    private readonly Font heroMetricsFont = new("Segoe UI Semibold", 8.5f);
+    private readonly object slideAnimKey = new();
+    private bool suppressModeEvent;
+    private bool hiding;
+
+    internal TrayFlyout(
+        Func<Adapter, string> displayName,
+        Func<string, bool> isExcluded,
+        Action onOpenDashboard,
+        Action<Mode> onSetMode,
+        Action<string> onSwitchAdapter,
+        Action onEnableSwitching,
+        Action onTogglePause,
+        Action onOpenDiagnostics,
+        Action onOpenSettings,
+        Action onExit)
+    {
+        this.displayName = displayName;
+        this.isExcluded = isExcluded;
+        this.onOpenDashboard = onOpenDashboard;
+        this.onSetMode = onSetMode;
+        this.onSwitchAdapter = onSwitchAdapter;
+        this.onEnableSwitching = onEnableSwitching;
+        this.onTogglePause = onTogglePause;
+        this.onOpenDiagnostics = onOpenDiagnostics;
+        this.onOpenSettings = onOpenSettings;
+        this.onExit = onExit;
+
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false;
+        TopMost = true;
+        DoubleBuffered = true;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Font = new("Segoe UI", 9f);
+        KeyPreview = true;
+
+        ClientSize = new Size(ThemePalette.Scale(this, 404), ThemePalette.Scale(this, 504));
+        Build();
+        ApplyTheme(ThemePalette.DarkTheme);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ThemePalette.ApplyRoundedCorners(Handle);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Escape) { DismissAnimated(); e.Handled = true; }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        if (Visible && !hiding) DismissAnimated();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using var pen = new Pen(palette.BorderHover, 1f);
+        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+    }
+
+    private void Build()
+    {
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(12, 12, 12, 12), ColumnCount = 1, RowCount = 5 };
+        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 38)));  // 0: Header
+        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 148))); // 1: Hero + Sparkline
+        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 42)));  // 2: Mode SegmentedBar
+        root.RowStyles.Add(new(SizeType.Percent, 100));                            // 3: Quick Connections List
+        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 42)));  // 4: Footer Actions
+        Controls.Add(root);
+
+        // Row 0: Header
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new(0, 0, 0, 6) };
+        header.ColumnStyles.Add(new(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new(SizeType.AutoSize));
+
+        var left = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new(0), Padding = new(0) };
+        brandBadge.Margin = new(0, 1, 8, 0);
+        titleLabel.Font = titleFont;
+        titleLabel.Margin = new(0, 4, 8, 0);
+        statePill.Margin = new(0, 3, 0, 0);
+        left.Controls.AddRange([brandBadge, titleLabel, statePill]);
+        header.Controls.Add(left, 0, 0);
+
+        openButton.Margin = new(4, 0, 0, 0);
+        openButton.Click += (_, _) => { HideImmediate(); onOpenDashboard(); };
+        header.Controls.Add(openButton, 1, 0);
+        root.Controls.Add(header, 0, 0);
+
+        // Row 1: Hero Active Connection + Mini Sparkline
+        heroLayout.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 24)));
+        heroLayout.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 18)));
+        heroLayout.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 20)));
+        heroLayout.RowStyles.Add(new(SizeType.Percent, 100));
+
+        heroName.Font = heroNameFont;
+        heroName.Text = "Scanning…";
+        heroSub.Font = heroSubFont;
+        heroSub.Text = "Waiting for probe results";
+        heroMetrics.Font = heroMetricsFont;
+        heroMetrics.Text = "Score —  •  Latency —  •  Speed —";
+        miniSparkline.Margin = new(0, 4, 0, 0);
+        heroLayout.Controls.Add(heroName, 0, 0);
+        heroLayout.Controls.Add(heroSub, 0, 1);
+        heroLayout.Controls.Add(heroMetrics, 0, 2);
+        heroLayout.Controls.Add(miniSparkline, 0, 3);
+        heroCard.Controls.Add(heroLayout);
+        root.Controls.Add(heroCard, 0, 1);
+
+        // Row 2: Mode SegmentedBar
+        modeBar.Dock = DockStyle.Fill;
+        modeBar.Margin = new(0, 2, 0, 8);
+        modeBar.SelectedIndexChanged += (_, _) =>
+        {
+            if (!suppressModeEvent && modeBar.SelectedIndex >= 0)
+                onSetMode((Mode)modeBar.SelectedIndex);
+        };
+        root.Controls.Add(modeBar, 0, 2);
+
+        // Row 3: Quick Connections List
+        connectionList.Margin = new(0, 0, 0, 8);
+        connectionList.AdapterClicked += id =>
+        {
+            if (armed && !paused) onSwitchAdapter(id);
+            else { HideImmediate(); onOpenDashboard(); }
+        };
+        root.Controls.Add(connectionList, 0, 3);
+
+        // Row 4: Footer Quick Actions (5 balanced columns, zero clipping)
+        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = new(0), Padding = new(0, 4, 0, 0) };
+        footer.ColumnStyles.Add(new(SizeType.Percent, 24));
+        footer.ColumnStyles.Add(new(SizeType.Percent, 19));
+        footer.ColumnStyles.Add(new(SizeType.Percent, 18));
+        footer.ColumnStyles.Add(new(SizeType.Percent, 22));
+        footer.ColumnStyles.Add(new(SizeType.Percent, 17));
+        foreach (var btn in new[] { armButton, pauseButton, diagButton, settingsButton, exitButton })
+        {
+            btn.Dock = DockStyle.Fill;
+            btn.AutoSize = false;
+            btn.Padding = new(4, 2, 4, 2);
+            btn.Margin = new(0, 0, 5, 0);
+        }
+        exitButton.Margin = new(0);
+        armButton.Click += (_, _) => { HideImmediate(); onEnableSwitching(); };
+        pauseButton.Click += (_, _) => onTogglePause();
+        diagButton.Click += (_, _) => { HideImmediate(); onOpenDiagnostics(); };
+        settingsButton.Click += (_, _) => { HideImmediate(); onOpenSettings(); };
+        exitButton.Click += (_, _) => { HideImmediate(); onExit(); };
+        footer.Controls.Add(armButton, 0, 0);
+        footer.Controls.Add(pauseButton, 1, 0);
+        footer.Controls.Add(diagButton, 2, 0);
+        footer.Controls.Add(settingsButton, 3, 0);
+        footer.Controls.Add(exitButton, 4, 0);
+        root.Controls.Add(footer, 0, 4);
+    }
+
+    internal void ApplyTheme(ThemePalette theme)
+    {
+        palette = theme;
+        BackColor = theme.Canvas;
+        ForeColor = theme.TextPrimary;
+        brandBadge.ApplyTheme(theme);
+        titleLabel.ForeColor = theme.TextPrimary;
+        heroCard.ApplyTheme(theme);
+        heroLayout.BackColor = theme.Surface;
+        heroName.ForeColor = theme.TextPrimary;
+        heroSub.ForeColor = theme.TextSecondary;
+        heroMetrics.ForeColor = theme.AccentLight;
+        miniSparkline.ApplyTheme(theme);
+        modeBar.ApplyTheme(theme);
+        connectionList.ApplyTheme(theme);
+        foreach (var btn in new[] { openButton, armButton, pauseButton, diagButton, settingsButton, exitButton })
+            btn.ApplyTheme(theme);
+        Invalidate(true);
+    }
+
+    internal void UpdateState(MonitorSnapshot? snap, Mode mode, bool isArmed, bool isPaused, bool recoveryPending)
+    {
+        snapshot = snap;
+        armed = isArmed;
+        paused = isPaused;
+
+        suppressModeEvent = true;
+        modeBar.SelectedIndex = (int)mode;
+        suppressModeEvent = false;
+
+        if (isPaused) statePill.SetState("Paused", palette.TextSecondary, palette.SurfaceAlt, pulse: false);
+        else if (recoveryPending && !isArmed) statePill.SetState("Recovery", palette.Warning, palette.WarningSoft, pulse: true);
+        else if (isArmed) statePill.SetState("Active", palette.Success, palette.SuccessSoft, pulse: true);
+        else statePill.SetState("Monitor", palette.Accent, palette.AccentSoft, pulse: false);
+
+        armButton.Enabled = !isArmed;
+        armButton.Text = isArmed ? "✓ Active" : "Enable";
+        armButton.Variant = isArmed ? ButtonVariant.Success : ButtonVariant.Primary;
+        pauseButton.Text = isPaused ? "Resume" : "Pause";
+
+        var active = snap?.Networks.FirstOrDefault(n => n.Adapter.Id == snap.Active);
+        var q = isPaused ? null : active?.Quality;
+        heroName.Text = active is null ? "No active connection" : displayName(active.Adapter);
+        var overlayText = snap?.Overlay == true ? (snap.OverlayManaged ? "  •  Proxy/TUN" : "  •  Unmanaged") : "";
+        heroSub.Text = active is null
+            ? (snap?.RouteStatus ?? "Scanning interfaces…")
+            : $"{active.Adapter.Kind}  •  {(isPaused ? "Paused" : q?.Status.ToString() ?? "Unknown")}{overlayText}";
+        var scoreStr = q?.State.Score?.ToString() ?? "—";
+        var latStr = q?.Latency is { } ms ? $"{ms:0.#} ms" : "—";
+        var lossStr = q?.Loss is { } loss ? $"{loss:0.#}%" : "—";
+        var spdStr = q?.Mbps is { } mbps ? $"{mbps:0.#} Mb/s" : "—";
+        heroMetrics.Text = $"Score {scoreStr}  •  {latStr}  •  Loss {lossStr}  •  {spdStr}";
+        miniSparkline.SetSamples(active is null ? "" : displayName(active.Adapter), active?.LatencyHistory ?? []);
+
+        var rows = snap?.Networks.Select(n => new ConnectionListControl.Item(
+            n.Adapter.Id,
+            displayName(n.Adapter),
+            n.Adapter.Kind,
+            n.Adapter.Id == snap.Active,
+            n.Adapter.Eligible && !isExcluded(n.Adapter.Id),
+            isExcluded(n.Adapter.Id) ? "Excluded" : isPaused ? "Paused" : !n.Adapter.Up ? "Offline" : n.Quality?.Status.ToString() ?? "Unknown",
+            isPaused ? null : n.Quality?.State.Score,
+            isPaused ? null : n.Quality?.Latency)).ToArray() ?? [];
+        connectionList.SetItems(rows);
+    }
+
+    internal void ToggleNearTray()
+    {
+        if (Visible && !hiding) { DismissAnimated(); return; }
+        ShowNearTray();
+    }
+
+    internal void ShowNearTray()
+    {
+        hiding = false;
+        UiAnimator.Cancel(slideAnimKey);
+        var cursor = Cursor.Position;
+        var area = Screen.FromPoint(cursor).WorkingArea;
+        var pad = ThemePalette.Scale(this, 12);
+        var targetX = Math.Clamp(cursor.X - Width / 2, area.Left + pad, Math.Max(area.Left + pad, area.Right - Width - pad));
+        var targetY = area.Bottom - Height - pad;
+        if (cursor.Y < area.Top + area.Height / 3) targetY = area.Top + pad;
+
+        var startY = targetY + ThemePalette.Scale(this, 14);
+        Location = new Point(targetX, startY);
+        Opacity = 0;
+        Show();
+        Activate();
+        ThemePalette.ApplyRoundedCorners(Handle);
+
+        UiAnimator.Run(slideAnimKey, 180, t =>
+        {
+            if (IsDisposed) return;
+            Location = new Point(targetX, (int)Math.Round(UiAnimator.Lerp(startY, targetY, t)));
+            Opacity = t;
+        }, () =>
+        {
+            if (!IsDisposed) { Location = new Point(targetX, targetY); Opacity = 1; }
+        });
+    }
+
+    internal void DismissAnimated()
+    {
+        if (!Visible || hiding) return;
+        hiding = true;
+        var startOp = (float)Opacity;
+        UiAnimator.Run(slideAnimKey, 110, t =>
+        {
+            if (IsDisposed) return;
+            Opacity = Math.Max(0, startOp * (1f - t));
+        }, () =>
+        {
+            hiding = false;
+            if (!IsDisposed) Hide();
+        });
+    }
+
+    internal void HideImmediate()
+    {
+        hiding = false;
+        UiAnimator.Cancel(slideAnimKey);
+        if (Visible) Hide();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            UiAnimator.Cancel(slideAnimKey);
+            titleFont.Dispose();
+            heroNameFont.Dispose();
+            heroSubFont.Dispose();
+            heroMetricsFont.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
+    private sealed class ConnectionListControl : Control
+    {
+        internal sealed record Item(string Id, string Name, string Kind, bool Active, bool Switchable, string Health, int? Score, double? Latency);
+
+        private ThemePalette palette = ThemePalette.DarkTheme;
+        private Item[] items = [];
+        private int hoveredIndex = -1;
+        private readonly Font nameFont = new("Segoe UI Semibold", 9f);
+        private readonly Font subFont = new("Segoe UI", 8f);
+        private readonly Font metricFont = new("Segoe UI Semibold", 8.5f);
+
+        internal event Action<string>? AdapterClicked;
+
+        internal ConnectionListControl()
+        {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Cursor = Cursors.Hand;
+        }
+
+        internal void ApplyTheme(ThemePalette theme) { palette = theme; Invalidate(); }
+
+        internal void SetItems(Item[] next) { items = next; Invalidate(); }
+
+        private int RowHeight => ThemePalette.Scale(this, 44);
+
+        private Rectangle RowRect(int index)
+        {
+            var gap = ThemePalette.Scale(this, 5);
+            return new Rectangle(0, index * (RowHeight + gap), Math.Max(10, Width - 1), RowHeight);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            var hit = -1;
+            for (var i = 0; i < items.Length; i++)
+                if (RowRect(i).Contains(e.Location)) { hit = i; break; }
+            if (hit != hoveredIndex) { hoveredIndex = hit; Invalidate(); }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (hoveredIndex != -1) { hoveredIndex = -1; Invalidate(); }
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                for (var i = 0; i < items.Length; i++)
+                {
+                    if (RowRect(i).Contains(e.Location) && items[i].Switchable && !items[i].Active)
+                    {
+                        AdapterClicked?.Invoke(items[i].Id);
+                        break;
+                    }
+                }
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(palette.Canvas);
+
+            if (items.Length == 0)
+            {
+                TextRenderer.DrawText(g, "No physical connections detected.", subFont, ClientRectangle, palette.TextMuted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                return;
+            }
+
+            var maxVisible = Math.Max(1, Height / (RowHeight + ThemePalette.Scale(this, 5)));
+            for (var i = 0; i < Math.Min(items.Length, maxVisible); i++)
+            {
+                var item = items[i];
+                var rect = RowRect(i);
+                var hovered = i == hoveredIndex;
+                using var path = UiDraw.RoundedRect(rect, ThemePalette.Scale(this, 8));
+                var bg = item.Active ? palette.SelectionBack : hovered ? palette.SurfaceHover : palette.Surface;
+                var border = item.Active ? palette.Accent : hovered ? palette.BorderHover : palette.Border;
+                using var fill = new SolidBrush(bg);
+                using var pen = new Pen(border, 1f);
+                g.FillPath(fill, path);
+                g.DrawPath(pen, path);
+
+                if (item.Active)
+                {
+                    using var bar = UiDraw.RoundedRect(new Rectangle(rect.X + 1, rect.Y + 8, 3, rect.Height - 16), 2);
+                    using var barBrush = new SolidBrush(palette.AccentLight);
+                    g.FillPath(barBrush, bar);
+                }
+
+                var iconDim = ThemePalette.Scale(this, 18);
+                var iconRect = new Rectangle(rect.X + ThemePalette.Scale(this, 10), rect.Y + (rect.Height - iconDim) / 2, iconDim, iconDim);
+                UiDraw.DrawAdapterGlyph(g, iconRect, item.Kind, item.Active ? palette.AccentLight : palette.TextSecondary);
+
+                var rightW = ThemePalette.Scale(this, 90);
+                var textX = iconRect.Right + ThemePalette.Scale(this, 10);
+                var textW = Math.Max(30, rect.Right - textX - rightW - 8);
+                var nameRect = new Rectangle(textX, rect.Y + 4, textW, rect.Height / 2);
+                var subRect = new Rectangle(textX, rect.Y + rect.Height / 2, textW, rect.Height / 2 - 4);
+                TextRenderer.DrawText(g, item.Name, nameFont, nameRect, palette.TextPrimary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, $"{item.Kind}  •  {item.Health}", subFont, subRect, palette.TextSecondary,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+                var healthColor = item.Health is "Excellent" or "Good" ? palette.Success :
+                    item.Health is "Fair" or "Recovering" ? palette.Warning :
+                    item.Health is "Poor" or "Offline" ? palette.Danger : palette.TextMuted;
+                var rightText = item.Latency is { } ms ? $"{ms:0} ms" : item.Health;
+                var rightRect = new Rectangle(rect.Right - rightW - 8, rect.Y + 4, rightW, rect.Height / 2);
+                TextRenderer.DrawText(g, rightText, metricFont, rightRect, healthColor,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+                var scoreText = item.Score is { } s ? $"Score {s}" : (item.Active ? "Active" : "—");
+                var scoreRect = new Rectangle(rect.Right - rightW - 8, rect.Y + rect.Height / 2, rightW, rect.Height / 2 - 4);
+                TextRenderer.DrawText(g, scoreText, subFont, scoreRect, palette.TextSecondary,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { nameFont.Dispose(); subFont.Dispose(); metricFont.Dispose(); }
+            base.Dispose(disposing);
+        }
+    }
+}

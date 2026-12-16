@@ -31,7 +31,8 @@ internal static class Program
             ("Windows dashboard, tray menu and dark/light themes initialize", Dashboard),
             ("Windows settings dialog validates and stages changes", SettingsDialog),
             ("Windows diagnostics and history dialogs initialize in dark and light themes", Dialogs),
-            ("Portable settings export strips device mappings and import preserves local adapters", PortableConfig)
+            ("Portable settings export strips device mappings and import preserves local adapters", PortableConfig),
+            ("Windows 11 TrayFlyout initializes and renders in dark and light themes", TrayFlyoutTest)
         };
         var errors = 0;
         var blocked = 0;
@@ -423,6 +424,76 @@ internal static class Program
         Require(merged.Mode == Mode.Priority && merged.ManualAdapterId == "local-1" &&
             merged.Priority.SequenceEqual(local.Priority) && merged.Adapters["local-1"].Alias == "Home Fiber",
             "MergeImported did not preserve local device adapter mappings.");
+    }
+
+    private static void TrayFlyoutTest()
+    {
+        var adapterType = Type("Adapter");
+        var readoutType = Type("Readout");
+        var snapshotType = Type("MonitorSnapshot");
+        var themePaletteType = Type("ThemePalette");
+        var flyoutType = Type("TrayFlyout");
+
+        object MakeAdapter(string id, string name, string netName, string kind, uint idx, bool up, string ip, string gw, uint ifMetric) =>
+            Activator.CreateInstance(adapterType, id, name, netName, kind, idx, up, true,
+                new[] { IPAddress.Parse(ip) }, new[] { IPAddress.Parse("1.1.1.1") },
+                up ? new[] { new DefaultRoute(new(id, 2, gw), 1, ifMetric, false) } : Array.Empty<DefaultRoute>())!;
+
+        var a1 = MakeAdapter("11111111-1111-1111-1111-111111111111", "Ethernet", "Office Fiber", "Ethernet", 13, true, "192.168.1.100", "192.168.1.1", 5);
+        var a2 = MakeAdapter("22222222-2222-2222-2222-222222222222", "Wi-Fi", "Mirax 5G", "Wi-Fi", 11, true, "192.168.0.3", "192.168.0.1", 55);
+        var a3 = MakeAdapter("33333333-3333-3333-3333-333333333333", "Ethernet 3", "USB Hotspot", "USB tethering", 10, true, "10.204.10.2", "10.204.10.1", 55);
+
+        var q1 = new Quality(new("11111111-1111-1111-1111-111111111111", 94, 12, 0, 0, 6), Health.Excellent, 28.4, 0, 2.1, 46.8, true, true, true, false);
+        var q2 = new Quality(new("22222222-2222-2222-2222-222222222222", 79, 8, 0, 0, 6), Health.Good, 74.2, 0, 8.4, 18.5, true, true, true, false);
+        var q3 = new Quality(new("33333333-3333-3333-3333-333333333333", 52, 0, 0, 2, 6), Health.Poor, 435.0, 33.3, 48.2, 1.2, false, true, true, false);
+
+        double?[] hist1 = [34, 31, 29, 32, 27, 26, 30, 28, 25, 29, 27, 28, 31, 26, 28];
+        var readouts = Array.CreateInstance(readoutType, 3);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a1, q1, Array.Empty<ProbeEndpointSnapshot>(), hist1), 0);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a2, q2, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 70, 75, 74 }), 1);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a3, q3, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 410, 440, 435 }), 2);
+
+        var preferred = new Dictionary<int, uint[]> { [2] = [38] };
+        var snap = Activator.CreateInstance(snapshotType, readouts, "11111111-1111-1111-1111-111111111111",
+            "Proxy/TUN overlay active; managing physical egress priority.", preferred, true, true);
+
+        var displayDelegateType = typeof(Func<,>).MakeGenericType(adapterType, typeof(string));
+        var displayMethod = typeof(Program).GetMethod(nameof(AdapterNetName), Internal)!.MakeGenericMethod(adapterType);
+        var displayDelegate = Delegate.CreateDelegate(displayDelegateType, displayMethod);
+        Func<string, bool> isExcluded = _ => false;
+        Action noop = () => { };
+        Action<Mode> noopMode = _ => { };
+        Action<string> noopId = _ => { };
+
+        using var flyout = (Form)Activator.CreateInstance(flyoutType, Internal, null,
+            [displayDelegate, isExcluded, noop, noopMode, noopId, noop, noop, noop, noop, noop], null)!;
+        _ = flyout.Handle;
+
+        var applyTheme = flyoutType.GetMethod("ApplyTheme", Internal)!;
+        var updateState = flyoutType.GetMethod("UpdateState", Internal)!;
+        var forMethod = themePaletteType.GetMethod("For", Internal)!;
+        var captureDir = Environment.GetEnvironmentVariable("NETSWITCH_CAPTURE_DIR");
+
+        foreach (var dark in new[] { true, false })
+        {
+            applyTheme.Invoke(flyout, [forMethod.Invoke(null, [dark])]);
+            updateState.Invoke(flyout, [snap, Mode.SmartAuto, true, false, false]);
+            if (!string.IsNullOrWhiteSpace(captureDir))
+            {
+                Directory.CreateDirectory(captureDir);
+                flyout.Location = new Point(-32000, -32000);
+                flyout.Opacity = 1;
+                flyout.Show();
+                SaveFormShot(flyout, Path.Combine(captureDir, dark ? "tray-flyout-dark.png" : "tray-flyout-light.png"));
+                flyout.Hide();
+            }
+        }
+    }
+
+    private static string AdapterNetName<T>(T adapter)
+    {
+        var prop = typeof(T).GetProperty("NetworkName") ?? typeof(T).GetProperty("Name");
+        return prop?.GetValue(adapter)?.ToString() ?? "Adapter";
     }
 
     private static Type Type(string name) => App.GetType($"NetSwitch.{name}", throwOnError: true)!;
