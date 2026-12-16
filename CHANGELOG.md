@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.3.1 — 2026-12-17
+
+### Second-Pass Audit Fixes & Polish
+- **Single-Instance Bring-to-Front**: Launching `NetSwitch.exe` while already running in the tray now wakes and focuses the running Dashboard (even across UAC elevation via `RegisterWindowMessage` + `ChangeWindowMessageFilterEx`) instead of showing an error popup.
+- **Resource & Delegate Leak Elimination**: Eliminated GDI `Font` and `HandleCreated` delegate accumulation in `ThemePalette.StyleMenu` / `StyleItems` and added explicit disposal + signature change detection in `Dashboard.RebuildTraySwitchMenu()`.
+- **TrayFlyout Polish**: Fixed the Windows tray click-outside re-open glitch (250 ms deactivate debounce), added mouse-wheel scrolling + slim scrollbar for systems with 4+ physical adapters, added hover `"Switch →"` / `"Open ↗"` cues, and added `"Open Quick Panel"` to the tray right-click menu.
+- **Animation Resume Fix**: Ensured `StatusPill` breathing pulse and `CardPanel` probing shimmer cleanly resume after restoring from tray while still consuming 0% CPU when hidden.
+
 ## v1.3.0 — 2026-12-17
 
 ### Flagship Animations, Design & System Tray Experience

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using NetSwitch.Core;
 
@@ -46,6 +47,7 @@ internal sealed class TrayFlyout : Form
     private readonly Font heroSubFont = new("Segoe UI", 8.25f);
     private readonly Font heroMetricsFont = new("Segoe UI Semibold", 8.5f);
     private readonly object slideAnimKey = new();
+    private long lastDeactivatedTicks;
     private bool suppressModeEvent;
     private bool hiding;
 
@@ -101,7 +103,11 @@ internal sealed class TrayFlyout : Form
     protected override void OnDeactivate(EventArgs e)
     {
         base.OnDeactivate(e);
-        if (Visible && !hiding) DismissAnimated();
+        if (Visible && !hiding)
+        {
+            lastDeactivatedTicks = Stopwatch.GetTimestamp();
+            DismissAnimated();
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -269,12 +275,15 @@ internal sealed class TrayFlyout : Form
             isExcluded(n.Adapter.Id) ? "Excluded" : isPaused ? "Paused" : !n.Adapter.Up ? "Offline" : n.Quality?.Status.ToString() ?? "Unknown",
             isPaused ? null : n.Quality?.State.Score,
             isPaused ? null : n.Quality?.Latency)).ToArray() ?? [];
-        connectionList.SetItems(rows);
+        connectionList.SetItems(rows, isArmed && !isPaused);
     }
 
     internal void ToggleNearTray()
     {
         if (Visible && !hiding) { DismissAnimated(); return; }
+        // Prevent the classic Windows tray re-open glitch when clicking the tray icon to dismiss.
+        if (lastDeactivatedTicks != 0 && Stopwatch.GetElapsedTime(lastDeactivatedTicks).TotalMilliseconds < 250)
+            return;
         ShowNearTray();
     }
 
@@ -349,7 +358,9 @@ internal sealed class TrayFlyout : Form
 
         private ThemePalette palette = ThemePalette.DarkTheme;
         private Item[] items = [];
+        private bool canSwitchNow;
         private int hoveredIndex = -1;
+        private int scrollOffset;
         private readonly Font nameFont = new("Segoe UI Semibold", 9f);
         private readonly Font subFont = new("Segoe UI", 8f);
         private readonly Font metricFont = new("Segoe UI Semibold", 8.5f);
@@ -365,21 +376,47 @@ internal sealed class TrayFlyout : Form
 
         internal void ApplyTheme(ThemePalette theme) { palette = theme; Invalidate(); }
 
-        internal void SetItems(Item[] next) { items = next; Invalidate(); }
+        internal void SetItems(Item[] next, bool switchingEnabled)
+        {
+            items = next;
+            canSwitchNow = switchingEnabled;
+            ClampScroll();
+            Invalidate();
+        }
 
         private int RowHeight => ThemePalette.Scale(this, 44);
+        private int RowGap => ThemePalette.Scale(this, 5);
+        private int MaxVisible => Math.Max(1, Height / (RowHeight + RowGap));
 
-        private Rectangle RowRect(int index)
+        private void ClampScroll()
         {
-            var gap = ThemePalette.Scale(this, 5);
-            return new Rectangle(0, index * (RowHeight + gap), Math.Max(10, Width - 1), RowHeight);
+            var maxScroll = Math.Max(0, items.Length - MaxVisible);
+            scrollOffset = Math.Clamp(scrollOffset, 0, maxScroll);
+        }
+
+        private Rectangle RowRect(int visibleSlot)
+        {
+            var scrollPad = items.Length > MaxVisible ? ThemePalette.Scale(this, 8) : 0;
+            return new Rectangle(0, visibleSlot * (RowHeight + RowGap), Math.Max(10, Width - 1 - scrollPad), RowHeight);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if (items.Length > MaxVisible)
+            {
+                scrollOffset += e.Delta > 0 ? -1 : 1;
+                ClampScroll();
+                Invalidate();
+            }
+            base.OnMouseWheel(e);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             var hit = -1;
-            for (var i = 0; i < items.Length; i++)
-                if (RowRect(i).Contains(e.Location)) { hit = i; break; }
+            var count = Math.Min(MaxVisible, items.Length - scrollOffset);
+            for (var slot = 0; slot < count; slot++)
+                if (RowRect(slot).Contains(e.Location)) { hit = scrollOffset + slot; break; }
             if (hit != hoveredIndex) { hoveredIndex = hit; Invalidate(); }
             base.OnMouseMove(e);
         }
@@ -394,11 +431,13 @@ internal sealed class TrayFlyout : Form
         {
             if (e.Button == MouseButtons.Left)
             {
-                for (var i = 0; i < items.Length; i++)
+                var count = Math.Min(MaxVisible, items.Length - scrollOffset);
+                for (var slot = 0; slot < count; slot++)
                 {
-                    if (RowRect(i).Contains(e.Location) && items[i].Switchable && !items[i].Active)
+                    var idx = scrollOffset + slot;
+                    if (RowRect(slot).Contains(e.Location) && items[idx].Switchable && !items[idx].Active)
                     {
-                        AdapterClicked?.Invoke(items[i].Id);
+                        AdapterClicked?.Invoke(items[idx].Id);
                         break;
                     }
                 }
@@ -419,11 +458,13 @@ internal sealed class TrayFlyout : Form
                 return;
             }
 
-            var maxVisible = Math.Max(1, Height / (RowHeight + ThemePalette.Scale(this, 5)));
-            for (var i = 0; i < Math.Min(items.Length, maxVisible); i++)
+            ClampScroll();
+            var visibleCount = Math.Min(MaxVisible, items.Length - scrollOffset);
+            for (var slot = 0; slot < visibleCount; slot++)
             {
+                var i = scrollOffset + slot;
                 var item = items[i];
-                var rect = RowRect(i);
+                var rect = RowRect(slot);
                 var hovered = i == hoveredIndex;
                 using var path = UiDraw.RoundedRect(rect, ThemePalette.Scale(this, 8));
                 var bg = item.Active ? palette.SelectionBack : hovered ? palette.SurfaceHover : palette.Surface;
@@ -444,7 +485,7 @@ internal sealed class TrayFlyout : Form
                 var iconRect = new Rectangle(rect.X + ThemePalette.Scale(this, 10), rect.Y + (rect.Height - iconDim) / 2, iconDim, iconDim);
                 UiDraw.DrawAdapterGlyph(g, iconRect, item.Kind, item.Active ? palette.AccentLight : palette.TextSecondary);
 
-                var rightW = ThemePalette.Scale(this, 90);
+                var rightW = ThemePalette.Scale(this, 92);
                 var textX = iconRect.Right + ThemePalette.Scale(this, 10);
                 var textW = Math.Max(30, rect.Right - textX - rightW - 8);
                 var nameRect = new Rectangle(textX, rect.Y + 4, textW, rect.Height / 2);
@@ -457,15 +498,30 @@ internal sealed class TrayFlyout : Form
                 var healthColor = item.Health is "Excellent" or "Good" ? palette.Success :
                     item.Health is "Fair" or "Recovering" ? palette.Warning :
                     item.Health is "Poor" or "Offline" ? palette.Danger : palette.TextMuted;
-                var rightText = item.Latency is { } ms ? $"{ms:0} ms" : item.Health;
+                var showCue = hovered && item.Switchable && !item.Active;
+                var rightText = showCue ? (canSwitchNow ? "Switch →" : "Open ↗") : (item.Latency is { } ms ? $"{ms:0} ms" : item.Health);
+                var rightColor = showCue ? palette.AccentLight : healthColor;
                 var rightRect = new Rectangle(rect.Right - rightW - 8, rect.Y + 4, rightW, rect.Height / 2);
-                TextRenderer.DrawText(g, rightText, metricFont, rightRect, healthColor,
+                TextRenderer.DrawText(g, rightText, metricFont, rightRect, rightColor,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
                 var scoreText = item.Score is { } s ? $"Score {s}" : (item.Active ? "Active" : "—");
                 var scoreRect = new Rectangle(rect.Right - rightW - 8, rect.Y + rect.Height / 2, rightW, rect.Height / 2 - 4);
                 TextRenderer.DrawText(g, scoreText, subFont, scoreRect, palette.TextSecondary,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+
+            // Slim scrollbar thumb when > MaxVisible adapters
+            if (items.Length > MaxVisible && Height > 24)
+            {
+                var trackH = Math.Max(16, Height - 4);
+                var thumbH = Math.Max(18, trackH * MaxVisible / items.Length);
+                var maxScroll = Math.Max(1, items.Length - MaxVisible);
+                var thumbY = 2 + (trackH - thumbH) * scrollOffset / maxScroll;
+                var thumbRect = new Rectangle(Width - 5, thumbY, 4, thumbH);
+                using var thumbPath = UiDraw.RoundedRect(thumbRect, 2);
+                using var thumbBrush = new SolidBrush(palette.BorderHover);
+                g.FillPath(thumbBrush, thumbPath);
             }
         }
 

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text.Json;
 using NetSwitch.Core;
@@ -7,6 +8,7 @@ namespace NetSwitch;
 
 internal static class Program
 {
+    internal static readonly uint WakeMessage = RegisterWindowMessage("NetSwitch.ShowDashboard.v1");
     internal static bool Elevated
     {
         get
@@ -39,7 +41,7 @@ internal static class Program
         if (!acquired)
         {
             if (!args.Contains("--tray"))
-                MessageBox.Show("NetSwitch is already running. Open it from the notification area.", "NetSwitch");
+                PostMessage((IntPtr)0xFFFF, WakeMessage, IntPtr.Zero, IntPtr.Zero);
             return 2;
         }
         try
@@ -114,4 +116,10 @@ internal static class Program
             Findings = findings
         }, new JsonSerializerOptions { WriteIndented = true }));
     }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessage(string name);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
 }

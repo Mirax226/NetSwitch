@@ -92,6 +92,7 @@ internal sealed class Dashboard : Form
     private DateTimeOffset? lastSwitch;
     private DateTimeOffset nextRetry;
     private string? lastManualAlert;
+    private string lastTrayMenuSignature = "";
     private string status = "";
     private bool armed, paused, exiting, rendered, busy, speedTesting, manualAlert, currentDark;
 
@@ -138,6 +139,8 @@ internal sealed class Dashboard : Form
     {
         base.OnHandleCreated(e);
         ThemePalette.ApplyTitleBar(this, currentDark);
+        if (Program.WakeMessage != 0)
+            _ = ChangeWindowMessageFilterEx(Handle, Program.WakeMessage, 1 /* MSGFLT_ALLOW */, IntPtr.Zero);
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -378,7 +381,8 @@ internal sealed class Dashboard : Form
 
         // Tray context menu (preserving WindowsTests contract: "Restore Original Settings" and last item "Exit")
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Open NetSwitch", null, (_, _) => Open());
+        menu.Items.Add("Open Quick Panel", null, (_, _) => EnsureFlyout().ShowNearTray());
+        menu.Items.Add("Open NetSwitch", null, (_, _) => { flyout?.HideImmediate(); Open(); });
         trayActive = new ToolStripMenuItem("Active Connection: —") { Enabled = false };
         menu.Items.Add(trayActive);
         traySwitchTo = new ToolStripMenuItem("Switch To");
@@ -690,16 +694,28 @@ internal sealed class Dashboard : Form
 
     private void RebuildTraySwitchMenu()
     {
+        var eligible = snapshot?.Networks.Where(n => n.Adapter.Eligible && !Excluded(n.Adapter.Id)).ToArray() ?? [];
+        var sig = snapshot is null
+            ? "null"
+            : $"{armed}|{paused}|{busy}|{snapshot.Active}|" + string.Join(";", eligible.Select(item =>
+                $"{item.Adapter.Id}:{DisplayName(item.Adapter)}:{item.Quality?.State.Score}:{item.Quality?.Latency:0}"));
+        if (sig == lastTrayMenuSignature) return;
+        lastTrayMenuSignature = sig;
+
+        foreach (var old in traySwitchTo.DropDownItems.Cast<ToolStripItem>().ToArray())
+            old.Dispose();
         traySwitchTo.DropDownItems.Clear();
+
         if (snapshot is null)
         {
             traySwitchTo.DropDownItems.Add(new ToolStripMenuItem("Waiting for scan…") { Enabled = false });
+            ThemePalette.StyleItems(traySwitchTo.DropDownItems, palette);
             return;
         }
-        var eligible = snapshot.Networks.Where(n => n.Adapter.Eligible && !Excluded(n.Adapter.Id)).ToArray();
         if (eligible.Length == 0)
         {
             traySwitchTo.DropDownItems.Add(new ToolStripMenuItem("No eligible connections") { Enabled = false });
+            ThemePalette.StyleItems(traySwitchTo.DropDownItems, palette);
             return;
         }
         foreach (var item in eligible)
@@ -1354,6 +1370,12 @@ internal sealed class Dashboard : Form
 
     protected override void WndProc(ref Message message)
     {
+        if (Program.WakeMessage != 0 && message.Msg == (int)Program.WakeMessage)
+        {
+            flyout?.HideImmediate();
+            Open();
+            return;
+        }
         base.WndProc(ref message);
         const int WmSettingChange = 0x001A;
         if (message.Msg == WmSettingChange && settings?.Theme == "Follow System" && IsDark() != currentDark)
@@ -1384,6 +1406,7 @@ internal sealed class Dashboard : Form
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, uint msg, uint action, IntPtr changeInfo);
 
     private void Open()
     {
@@ -1438,6 +1461,7 @@ internal sealed class Dashboard : Form
             }
             catch { }
         }
+        UiAnimator.CancelAll();
         clock.Dispose();
         monitor.Dispose();
         tips.Dispose();

@@ -139,15 +139,26 @@ internal sealed record ThemePalette(
         _ = DwmSetWindowAttribute(handle, DwmwaWindowCornerPreference, ref preference, sizeof(int));
     }
 
+    private static readonly Font MenuFont = new("Segoe UI", 9.25f);
+    private static readonly EventHandler PopupHandleCreated = (sender, _) =>
+    {
+        if (sender is Control control && control.IsHandleCreated)
+            ApplyRoundedCorners(control.Handle);
+    };
+
     internal static void StyleMenu(ContextMenuStrip menu, ThemePalette palette)
     {
         menu.BackColor = palette.Surface;
         menu.ForeColor = palette.TextPrimary;
         menu.Padding = new Padding(4, 6, 4, 6);
-        menu.Font = new Font("Segoe UI", 9.25f);
+        if (!ReferenceEquals(menu.Font, MenuFont)) menu.Font = MenuFont;
         menu.Renderer = new ThemedToolStripRenderer(palette);
         if (menu.IsHandleCreated) ApplyRoundedCorners(menu.Handle);
-        else menu.HandleCreated += (_, _) => ApplyRoundedCorners(menu.Handle);
+        else
+        {
+            menu.HandleCreated -= PopupHandleCreated;
+            menu.HandleCreated += PopupHandleCreated;
+        }
         StyleItems(menu.Items, palette);
     }
 
@@ -167,7 +178,11 @@ internal sealed record ThemePalette(
                         dd.BackColor = palette.Surface;
                         dd.Padding = new Padding(4, 6, 4, 6);
                         if (dd.IsHandleCreated) ApplyRoundedCorners(dd.Handle);
-                        else dd.HandleCreated += (_, _) => ApplyRoundedCorners(dd.Handle);
+                        else
+                        {
+                            dd.HandleCreated -= PopupHandleCreated;
+                            dd.HandleCreated += PopupHandleCreated;
+                        }
                     }
                     StyleItems(menuItem.DropDownItems, palette);
                 }

@@ -251,6 +251,11 @@ internal sealed class CardPanel : Panel
         // Animated 2px live-probing sweep shimmer along the top edge
         if (probing && Width > 60)
         {
+            if (shimmerTimer is not { Enabled: true } && Visible && FindForm() is { Visible: true, WindowState: not FormWindowState.Minimized })
+            {
+                shimmerTimer ??= CreateShimmerTimer();
+                shimmerTimer.Start();
+            }
             var barW = Math.Max(60, Width / 4);
             var x = (int)((Width + barW) * (shimmerPhase / 1.4f)) - barW;
             var clipRect = new Rectangle(r, 1, Math.Max(10, Width - r * 2), 3);
@@ -378,6 +383,11 @@ internal sealed class StatusPill : Control
 
         if (pulseEnabled)
         {
+            if (pulseTimer is not { Enabled: true } && Visible && FindForm() is { Visible: true, WindowState: not FormWindowState.Minimized })
+            {
+                pulseTimer ??= CreatePulseTimer();
+                pulseTimer.Start();
+            }
             var expand = pulsePhase * ThemePalette.Scale(this, 7);
             var alpha = (int)Math.Round((1f - pulsePhase) * 110);
             if (alpha > 4)
