@@ -238,6 +238,91 @@ internal static class AdditionalCases
             new RouteTransaction(table, path).Restore();
             Require(table.Signature() == original && !File.Exists(path));
         }));
+        yield return ("SwitchPolicy.ChooseWithReason reports accurate failover reasons", () =>
+        {
+            var policy = new SwitchPolicy();
+            var settings = new Settings();
+            var now = DateTimeOffset.UtcNow;
+            var offline = policy.ChooseWithReason(settings, [new("a", null, 0, 2, 0, 4), new("b", 90, 4, 0, 0, 4)], "a", now, now);
+            Require(offline.TargetId == "b" && offline.Reason.Contains("Offline", StringComparison.OrdinalIgnoreCase));
+            var poor = policy.ChooseWithReason(settings, [new("a", 65, 0, 0, 3, 4), new("b", 85, 4, 0, 0, 4)], "a", now, null);
+            Require(poor.TargetId == "b" && poor.Reason.Contains("Poor", StringComparison.OrdinalIgnoreCase));
+            var smart = policy.ChooseWithReason(settings, [new("a", 60, 4, 0, 0, 4), new("b", 82, 4, 0, 0, 4)], "a", now, null);
+            Require(smart.TargetId == "b" && smart.Reason.Contains("+22", StringComparison.Ordinal));
+            var priority = policy.ChooseWithReason(settings with { Mode = Mode.Priority }, [new("a", 75, 4, 0, 0, 4), new("b", 90, 4, 0, 0, 4)], "b", now, null);
+            Require(priority.TargetId == "a" && priority.Reason.Contains("Priority", StringComparison.OrdinalIgnoreCase));
+            var initial = policy.ChooseWithReason(settings, [new("a", 85, 4, 0, 0, 4)], null, now, null);
+            Require(initial.TargetId == "a" && initial.Reason.Contains("Initial", StringComparison.OrdinalIgnoreCase));
+        });
+        yield return ("Settings.DeepCopy isolates nested collection mutations", () =>
+        {
+            var original = new Settings { Priority = ["a", "b"] };
+            original.Adapters["a"] = new("Home", false, false);
+            var copy = original.DeepCopy();
+            copy.Priority.Add("c");
+            copy.Adapters["a"] = new("Office", true, true);
+            copy.Targets.Clear();
+            Require(original.Priority.Count == 2 && original.Adapters["a"].Alias == "Home" && original.Targets.Count == 3);
+        });
+        yield return ("DiagnosticsAnalyzer detects flapping, tight timeouts, shared gateways, and overlay states", () =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            var settings = new Settings { TimeoutMs = 2200, FlClashCompatibility = true };
+            var probeTimedOut = new ProbeEndpointSnapshot("https://github.com/robots.txt", "140.82.114.4", 2, true, false, 140, "Timed out after 2200 ms");
+            var qOk = new Quality(new("a", 90, 4, 0, 0, 4), Health.Excellent, 140, 0, 3, 15, false, true, true, false);
+            var adapters = new[]
+            {
+                new AdapterDiagnosticInput("a", "Network", "Ethernet 3", "USB tethering", true, true, false, false, true, ["192.168.0.1"], qOk, [probeTimedOut]),
+                new AdapterDiagnosticInput("b", "Mirax", "Wi-Fi", "Wi-Fi", true, true, false, false, false, ["192.168.0.1"], qOk, [])
+            };
+            var events = Enumerable.Range(0, 5).Select(i => new SwitchRecord(now.AddMinutes(-i), "Network", "Switched — Offline failover")).ToArray();
+            var findings = DiagnosticsAnalyzer.Analyze(new(settings, adapters, "a", true, true, "Proxy/TUN overlay active", true, events, now));
+            Require(findings.Any(f => f.Severity == DiagnosticSeverity.Critical && f.Title.Contains("recovery", StringComparison.OrdinalIgnoreCase)));
+            Require(findings.Any(f => f.Severity == DiagnosticSeverity.Warning && f.Title.Contains("Rapid switching", StringComparison.OrdinalIgnoreCase)));
+            Require(findings.Any(f => f.Severity == DiagnosticSeverity.Warning && f.Title.Contains("timeout", StringComparison.OrdinalIgnoreCase)));
+            Require(findings.Any(f => f.Severity == DiagnosticSeverity.Warning && f.Title.Contains("Shared IPv4 gateway", StringComparison.OrdinalIgnoreCase)));
+            Require(findings.Any(f => f.Severity == DiagnosticSeverity.Info && f.Title.Contains("Link-local-only IPv6", StringComparison.OrdinalIgnoreCase)));
+            Require(findings.Any(f => f.Severity == DiagnosticSeverity.Info && f.Title.Contains("UDP DNS", StringComparison.OrdinalIgnoreCase)));
+            Require(findings.Any(f => f.Severity == DiagnosticSeverity.Info && f.Title.Contains("Proxy/TUN overlay managed", StringComparison.OrdinalIgnoreCase)));
+
+            var allDownQ = new Quality(new("a", null, 0, 2, 0, 0), Health.Offline, null, 100, null, null, false, false, false, false);
+            var downFindings = DiagnosticsAnalyzer.Analyze(new(settings with { FlClashCompatibility = false },
+                [adapters[0] with { Quality = allDownQ }], "a", true, false, "Overlay active", false, [], now));
+            Require(downFindings.Any(f => f.Severity == DiagnosticSeverity.Critical && f.Title.Contains("unreachable", StringComparison.OrdinalIgnoreCase)));
+            Require(downFindings.Any(f => f.Severity == DiagnosticSeverity.Warning && f.Title.Contains("Unmanaged VPN", StringComparison.OrdinalIgnoreCase)));
+        });
+        yield return ("RouteTransaction tolerates duplicate route keys safely", () => WithFolder(path =>
+        {
+            var store = new DuplicateRouteStore();
+            new RouteTransaction(store, path).Switch("b", ["a", "b"], [2], () => true);
+            new RouteTransaction(store, path).Restore();
+            Require(!File.Exists(path));
+        }));
+        yield return ("SettingsPresets produce distinct profiles while preserving user adapters and targets", () =>
+        {
+            var baseSettings = new Settings { Mode = Mode.Priority, Priority = ["a", "b"] };
+            baseSettings.Adapters["a"] = new("Home", false, true);
+            var balanced = SettingsPresets.Balanced(baseSettings);
+            var fast = SettingsPresets.FastFailover(baseSettings);
+            var stable = SettingsPresets.UltraStable(baseSettings);
+            var lowData = SettingsPresets.LowData(baseSettings);
+            Require(balanced.TimeoutMs == 3500 && fast.IntervalSeconds == 3 && stable.CooldownSeconds == 60 && !lowData.SpeedEnabled);
+            Require(fast.Adapters["a"].Alias == "Home" && stable.Mode == Mode.Priority && lowData.Targets.Count == 3);
+        });
+        yield return ("DiagnosticsAnalyzer.SuggestTuning proposes safe fixes only when issues exist", () =>
+        {
+            var now = DateTimeOffset.UtcNow;
+            var probeTimedOut = new ProbeEndpointSnapshot("https://github.com/robots.txt", "140.82.114.4", 2, true, false, 140, "Timed out after 2200 ms");
+            var qOk = new Quality(new("a", 90, 4, 0, 0, 4), Health.Excellent, 140, 0, 3, 15, true, true, true, false);
+            var adapters = new[] { new AdapterDiagnosticInput("a", "Net", "Ethernet", "Ethernet", true, true, false, false, false, ["192.168.1.1"], qOk, [probeTimedOut]) };
+            var tuned = DiagnosticsAnalyzer.SuggestTuning(new(new Settings { TimeoutMs = 2200, FlClashCompatibility = false },
+                adapters, "a", true, false, "Overlay", false, [], now), out var summary);
+            Require(tuned is not null && tuned.TimeoutMs >= 3500 && tuned.FlClashCompatibility && summary.Length > 0);
+
+            var clean = DiagnosticsAnalyzer.SuggestTuning(new(new Settings(),
+                [adapters[0] with { Probes = [] }], "a", false, false, "OK", false, [], now), out _);
+            Require(clean is null);
+        });
     }
 
     private static void Switch(RouteMemory table, string path, string target) =>
@@ -314,5 +399,30 @@ internal static class AdditionalCases
         internal string? InterfaceWinner(int family) => routes.Values.Where(item => item.Key.Family == family)
             .MinBy(item => item.InterfaceMetric)?.Key.AdapterId;
         internal string Signature() => string.Join('|', routes.Values.Select(row => $"{row.Key}:{row.Metric}:{row.InterfaceMetric}:{row.AutomaticMetric}"));
+    }
+
+    private sealed class DuplicateRouteStore : IRouteStore
+    {
+        private readonly List<DefaultRoute> rows =
+        [
+            new(new("a", 2, "10.1.0.1"), 5, 15),
+            new(new("a", 2, "10.1.0.1"), 25, 15),
+            new(new("b", 2, "10.2.0.1"), 50, 20)
+        ];
+        public IReadOnlyList<DefaultRoute> Read() => rows.ToArray();
+        public void Replace(RouteChange change)
+        {
+            var index = rows.FindIndex(r => r.Key == change.Key && r.Metric == change.Before);
+            if (index < 0) throw new InvalidOperationException("Missing route");
+            rows[index] = rows[index] with { Metric = change.After };
+        }
+        public void ReplaceInterface(InterfaceChange change)
+        {
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].Key.AdapterId == change.Key.AdapterId && rows[i].Key.Family == change.Key.Family)
+                    rows[i] = rows[i] with { InterfaceMetric = change.After.Metric, AutomaticMetric = change.After.Automatic };
+            }
+        }
     }
 }

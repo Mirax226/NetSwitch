@@ -12,29 +12,58 @@ internal static class Probes
 {
     internal sealed record Endpoint(Uri Uri, IPAddress Address, IPAddress? Dns);
     internal sealed record ProbeResult(bool Tcp, bool Https, double Rtt, AddressFamily Family, string Detail);
+    internal sealed record HealthOutcome(Cycle Cycle, ProbeEndpointSnapshot[] Endpoints);
 
     internal static Endpoint[] Endpoints(Settings settings) => settings.Targets.SelectMany(target =>
         new[] { Make(target.Url, target.IPv4, target.DnsIPv4), Make(target.Url, target.IPv6, target.DnsIPv6) })
         .OfType<Endpoint>().ToArray();
 
-    internal static async Task<Cycle> Health(Adapter adapter, Settings settings, CancellationToken token)
+    internal static Endpoint[] RoutableEndpoints(Adapter adapter, Settings settings)
     {
-        var endpoints = Endpoints(settings).Where(endpoint =>
-            adapter.Routes.Any(route => route.Key.Family == (int)endpoint.Address.AddressFamily)).ToArray();
+        var hasGlobalV6 = WindowsNetwork.HasGlobalIPv6(adapter);
+        return Endpoints(settings).Where(endpoint =>
+            adapter.Routes.Any(route => route.Key.Family == (int)endpoint.Address.AddressFamily) &&
+            (endpoint.Address.AddressFamily == AddressFamily.InterNetwork || hasGlobalV6)).ToArray();
+    }
+
+    internal static async Task<Cycle> Health(Adapter adapter, Settings settings, CancellationToken token) =>
+        (await HealthDetailed(adapter, settings, token).ConfigureAwait(false)).Cycle;
+
+    internal static async Task<HealthOutcome> HealthDetailed(Adapter adapter, Settings settings, CancellationToken token)
+    {
+        var hasGlobalV6 = WindowsNetwork.HasGlobalIPv6(adapter);
+        var endpoints = RoutableEndpoints(adapter, settings);
         var dns = endpoints.Select(endpoint => endpoint.Dns).OfType<IPAddress>()
-            .Concat(adapter.DnsServers).Distinct().ToArray();
-        var probes = Task.WhenAll(endpoints.Select(endpoint => Reach(adapter, endpoint, settings.TimeoutMs, token)));
+            .Concat(adapter.DnsServers)
+            .Where(address => address.AddressFamily == AddressFamily.InterNetwork || hasGlobalV6)
+            .Distinct().ToArray();
+        var probes = Task.WhenAll(endpoints.Select(async endpoint =>
+            (Endpoint: endpoint, Result: await Reach(adapter, endpoint, settings.TimeoutMs, token).ConfigureAwait(false))));
         var resolution = Task.WhenAll(dns.Select(address => Dns(adapter, address, settings.TimeoutMs, token)));
         await Task.WhenAll(probes, resolution).ConfigureAwait(false);
-        var results = await probes.ConfigureAwait(false);
+        var paired = await probes.ConfigureAwait(false);
+        var results = paired.Select(item => item.Result).ToArray();
         var usableFamilies = results.Where(result => result.Https).Select(result => result.Family).ToHashSet();
         // A v4-only connection remains usable even if its router advertises a broken v6 default.
         var measured = results.Where(result => usableFamilies.Count == 0 || usableFamilies.Contains(result.Family)).ToArray();
-        return new(measured.Length, measured.Count(result => result.Tcp), measured.Count(result => result.Https),
+        var cycle = new Cycle(
+            measured.Length,
+            measured.Count(result => result.Https),
+            measured.Count(result => result.Https),
             (await resolution.ConfigureAwait(false)).Count(result => result),
-            measured.Where(result => result.Tcp).Select(result => result.Rtt).ToArray(),
+            measured.Where(result => result.Https).Select(result => result.Rtt).ToArray(),
             results.Any(result => result.Https && result.Family == AddressFamily.InterNetwork),
-            results.Any(result => result.Https && result.Family == AddressFamily.InterNetworkV6), DateTimeOffset.UtcNow);
+            results.Any(result => result.Https && result.Family == AddressFamily.InterNetworkV6),
+            DateTimeOffset.UtcNow);
+        var snapshots = paired.Select(item => new ProbeEndpointSnapshot(
+            item.Endpoint.Uri.ToString(),
+            item.Endpoint.Address.ToString(),
+            (int)item.Endpoint.Address.AddressFamily,
+            item.Result.Tcp,
+            item.Result.Https,
+            item.Result.Rtt,
+            item.Result.Detail)).ToArray();
+        return new(cycle, snapshots);
     }
 
     internal static async Task<ProbeResult> Reach(Adapter adapter, Endpoint endpoint, int timeout, CancellationToken token,
@@ -45,12 +74,16 @@ internal static class Probes
         double? elapsed = null;
         using var handler = Client(adapter, endpoint, rtt => elapsed = rtt, pin);
         using var client = new HttpClient(handler);
+        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint.Uri);
+        request.Headers.ConnectionClose = true;
         try
         {
-            using var response = await client.GetAsync(endpoint.Uri, HttpCompletionOption.ResponseHeadersRead,
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
                 limit.Token).ConfigureAwait(false);
-            return new(elapsed.HasValue, true, elapsed.GetValueOrDefault(), endpoint.Address.AddressFamily,
-                $"Authenticated HTTPS response {(int)response.StatusCode}");
+            var code = (int)response.StatusCode;
+            var ok = code < 500;
+            return new(elapsed.HasValue, ok, elapsed.GetValueOrDefault(), endpoint.Address.AddressFamily,
+                ok ? $"Authenticated HTTPS response {code}" : $"HTTPS server error {code}");
         }
         catch (Exception error) when (ProbeFailure(error))
         {
@@ -67,18 +100,19 @@ internal static class Probes
                        (ipv6 ? Make(url, settings.SpeedIPv6, "") : null);
         if (endpoint is null) return null;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
-        limit.CancelAfter(Math.Max(5000, settings.TimeoutMs));
+        limit.CancelAfter(Math.Max(6000, settings.TimeoutMs * 2));
         using var handler = Client(adapter, endpoint);
         using var client = new HttpClient(handler);
         using var request = new HttpRequestMessage(HttpMethod.Get, endpoint.Uri);
+        request.Headers.ConnectionClose = true;
         request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, settings.SpeedBytes - 1);
-        var timer = Stopwatch.StartNew();
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead,
                 limit.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > settings.SpeedBytes) return null;
             await using var stream = await response.Content.ReadAsStreamAsync(limit.Token).ConfigureAwait(false);
+            var transferTimer = Stopwatch.StartNew();
             var buffer = new byte[16384];
             var remaining = settings.SpeedBytes;
             while (remaining > 0)
@@ -90,7 +124,7 @@ internal static class Probes
             }
             var consumed = settings.SpeedBytes - remaining;
             return consumed < Math.Min(settings.SpeedBytes, 8192) ? null :
-                consumed * 8 / (Math.Max(.001, timer.Elapsed.TotalSeconds) * 1_000_000);
+                consumed * 8 / (Math.Max(0.01, transferTimer.Elapsed.TotalSeconds) * 1_000_000);
         }
         catch (Exception error) when (ProbeFailure(error)) { return null; }
     }
@@ -159,6 +193,9 @@ internal static class Probes
             UseCookies = false,
             AllowAutoRedirect = false,
             MaxResponseDrainSize = 0,
+            PooledConnectionLifetime = TimeSpan.Zero,
+            MaxConnectionsPerServer = 1,
+            EnableMultipleHttp2Connections = false,
             ConnectCallback = async (_, token) =>
             {
                 var timer = Stopwatch.StartNew();

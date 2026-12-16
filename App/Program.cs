@@ -63,8 +63,7 @@ internal static class Program
         using var monitor = new Monitoring(native);
         var snapshot = await monitor.Read(settings, false, CancellationToken.None);
         var checks = await Task.WhenAll(adapters.Where(adapter => adapter.Eligible).SelectMany(adapter =>
-            Probes.Endpoints(settings).Where(endpoint =>
-                adapter.Routes.Any(route => route.Key.Family == (int)endpoint.Address.AddressFamily))
+            Probes.RoutableEndpoints(adapter, settings)
             .Select(async endpoint =>
             {
                 var constrained = WindowsNetwork.Best(endpoint.Address, adapter.Index);
@@ -74,19 +73,45 @@ internal static class Program
                     ConstrainedIndex = constrained?.Index, OrdinaryIndex = preferred?.Index,
                     Source = constrained?.Source.ToString(), SocketBoundAndConnected = check.Tcp, check.Https, check.Detail };
             })));
+        var diagInput = new DiagnosticsInput(
+            settings,
+            snapshot.Networks.Select(item => new AdapterDiagnosticInput(
+                item.Adapter.Id,
+                item.Adapter.NetworkName ?? item.Adapter.Name,
+                item.Adapter.Name,
+                item.Adapter.Kind,
+                item.Adapter.Up,
+                item.Adapter.Eligible,
+                settings.Adapters.GetValueOrDefault(item.Adapter.Id)?.Excluded ?? false,
+                WindowsNetwork.HasGlobalIPv6(item.Adapter),
+                item.Adapter.Routes.Any(route => route.Key.Family == 23),
+                item.Adapter.Routes.Where(route => route.Key.Family == 2).Select(route => route.Key.Gateway).ToArray(),
+                item.Quality,
+                item.Probes)).ToArray(),
+            snapshot.Active,
+            snapshot.Overlay,
+            snapshot.OverlayManaged,
+            snapshot.RouteStatus,
+            File.Exists(Preferences.Journal),
+            [],
+            DateTimeOffset.UtcNow);
+        var findings = DiagnosticsAnalyzer.Analyze(diagInput);
         File.WriteAllText(destination, JsonSerializer.Serialize(new
         {
             At = DateTimeOffset.UtcNow, ElapsedMs = runtime.ElapsedMilliseconds,
-            snapshot.RouteStatus, snapshot.Preferred, Routes = routes.Select(route => new
+            snapshot.RouteStatus, snapshot.Overlay, snapshot.OverlayManaged, snapshot.Preferred,
+            Routes = routes.Select(route => new
             {
                 Adapter = adapters.FirstOrDefault(adapter => adapter.Id == route.Key.AdapterId)?.Name,
-                route.Key.Family, route.Key.Gateway, route.Metric, route.InterfaceMetric
+                route.Key.Family, route.Key.Gateway, route.Metric, route.InterfaceMetric, route.AutomaticMetric
             }),
             Connections = snapshot.Networks.Select(item => new
             {
-                item.Adapter.Name, item.Adapter.NetworkName, item.Adapter.Kind, item.Adapter.Index, item.Adapter.Eligible, item.Quality
+                item.Adapter.Name, item.Adapter.NetworkName, item.Adapter.Kind, item.Adapter.Index, item.Adapter.Eligible,
+                HasGlobalIPv6 = WindowsNetwork.HasGlobalIPv6(item.Adapter), item.Quality, item.Probes
             }),
-            Checks = checks
+            Checks = checks,
+            Findings = findings
         }, new JsonSerializerOptions { WriteIndented = true }));
     }
 }

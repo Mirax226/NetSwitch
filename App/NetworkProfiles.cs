@@ -23,7 +23,7 @@ internal static class NetworkProfiles
                     var name = profile.GetName();
                     if (!string.IsNullOrWhiteSpace(name)) names.TryAdd(connection.GetAdapterId(), name);
                 }
-                catch (COMException) { }
+                catch (Exception error) when (error is COMException or InvalidCastException or UnauthorizedAccessException) { }
                 finally
                 {
                     Release(profile);
@@ -31,7 +31,7 @@ internal static class NetworkProfiles
                 }
             }
         }
-        catch (COMException) { } // Use the interface alias when Windows has no network profile.
+        catch (Exception error) when (error is COMException or InvalidCastException or UnauthorizedAccessException) { } // Use the interface alias when Windows has no network profile.
         finally
         {
             Release(connections);

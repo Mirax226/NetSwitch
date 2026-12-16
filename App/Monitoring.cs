@@ -3,23 +3,38 @@ using NetSwitch.Core;
 
 namespace NetSwitch;
 
-internal sealed record Readout(Adapter Adapter, Quality? Quality);
-internal sealed record MonitorSnapshot(Readout[] Networks, string? Active, string RouteStatus,
-    Dictionary<int, uint[]> Preferred, bool Overlay, bool OverlayManaged = false);
+internal sealed record Readout(
+    Adapter Adapter,
+    Quality? Quality,
+    ProbeEndpointSnapshot[] Probes,
+    double?[] LatencyHistory);
+
+internal sealed record MonitorSnapshot(
+    Readout[] Networks,
+    string? Active,
+    string RouteStatus,
+    Dictionary<int, uint[]> Preferred,
+    bool Overlay,
+    bool OverlayManaged = false);
 
 internal sealed class Monitoring(WindowsNetwork windows) : IDisposable
 {
-    private sealed class Track(string id, string topology)
+    private const int SparklineCapacity = 30;
+
+    private sealed class Track(string id, string topology, DateTimeOffset initialSpeedReady)
     {
         internal readonly QualityWindow Window = new(id);
         internal readonly string Topology = topology;
-        internal DateTimeOffset LastSpeed;
+        internal readonly Queue<double?> Latencies = new(SparklineCapacity + 1);
+        internal DateTimeOffset LastSpeed = initialSpeedReady;
         internal (DateTimeOffset At, double Mbps)? Speed;
         internal Task<double?>? Pending;
     }
 
     private readonly Dictionary<string, Track> history = [];
     private readonly CancellationTokenSource speedLifetime = new();
+    private readonly SemaphoreSlim speedGate = new(1, 1);
+    private int staggerCounter;
 
     internal async Task<MonitorSnapshot> Read(Settings settings, bool paused, CancellationToken token)
     {
@@ -41,18 +56,25 @@ internal sealed class Monitoring(WindowsNetwork windows) : IDisposable
     private Task<Readout> Sample(Adapter adapter, Settings settings, bool paused, CancellationToken token)
     {
         var options = settings.Adapters.GetValueOrDefault(adapter.Id) ?? new();
-        if (paused || !adapter.Eligible || options.Excluded) return Task.FromResult(new Readout(adapter, null));
+        if (paused || !adapter.Eligible || options.Excluded)
+            return Task.FromResult(new Readout(adapter, null, [], []));
         var topology = string.Join('|', adapter.Addresses.Select(address => address.ToString())
             .Concat(adapter.Routes.Select(route => route.Key.Gateway)).Order(StringComparer.Ordinal));
         if (!history.TryGetValue(adapter.Id, out var track) || topology != track.Topology)
-            history[adapter.Id] = track = new(adapter.Id, topology);
+        {
+            // Stagger first speed test across adapters so they never saturate a shared router at startup.
+            var staggerSeconds = 6 + (staggerCounter++ % 6) * 8;
+            var initialLastSpeed = DateTimeOffset.UtcNow.AddSeconds(-settings.SpeedIntervalSeconds + staggerSeconds);
+            history[adapter.Id] = track = new(adapter.Id, topology, initialLastSpeed);
+        }
         return SampleActive(adapter, settings, options, track, token);
     }
 
     private async Task<Readout> SampleActive(Adapter adapter, Settings settings, AdapterSettings options, Track track,
         CancellationToken token)
     {
-        var sample = await Probes.Health(adapter, settings, token).ConfigureAwait(false);
+        var outcome = await Probes.HealthDetailed(adapter, settings, token).ConfigureAwait(false);
+        var sample = outcome.Cycle;
         var speedEnabled = settings.SpeedEnabled && !options.DisableSpeed;
         if (!speedEnabled) track.Speed = null;
         if (track.Pending is { IsCompleted: true } pending)
@@ -62,13 +84,49 @@ internal sealed class Monitoring(WindowsNetwork windows) : IDisposable
             track.Pending = null;
         }
         if (speedEnabled && sample.Https > 0 && track.Pending is null &&
-            (sample.At - track.LastSpeed).TotalSeconds >= settings.SpeedIntervalSeconds)
+            (sample.At - track.LastSpeed).TotalSeconds >= settings.SpeedIntervalSeconds &&
+            speedGate.Wait(0))
         {
             track.LastSpeed = sample.At;
-            track.Pending = Probes.Speed(adapter, settings, sample.IPv4, sample.IPv6, speedLifetime.Token);
+            track.Pending = RunSerializedSpeed(adapter, settings, sample.IPv4, sample.IPv6);
         }
 
-        return new(adapter, track.Window.Add(settings, sample, track.Speed));
+        var quality = track.Window.Add(settings, sample, track.Speed);
+        track.Latencies.Enqueue(sample.Https > 0 && sample.RoundTrips.Length > 0 ? sample.RoundTrips.Average() : null);
+        while (track.Latencies.Count > SparklineCapacity) track.Latencies.Dequeue();
+
+        return new(adapter, quality, outcome.Endpoints, track.Latencies.ToArray());
+    }
+
+    internal async Task<double?> RunSpeedCheckNow(Adapter adapter, Settings settings, bool ipv4, bool ipv6, CancellationToken token)
+    {
+        if (!await speedGate.WaitAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false)) return null;
+        try
+        {
+            var result = await Probes.Speed(adapter, settings, ipv4, ipv6, token).ConfigureAwait(false);
+            if (result.HasValue && history.TryGetValue(adapter.Id, out var track))
+            {
+                track.LastSpeed = DateTimeOffset.UtcNow;
+                track.Speed = (track.LastSpeed, result.Value);
+            }
+            return result;
+        }
+        finally
+        {
+            try { speedGate.Release(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private async Task<double?> RunSerializedSpeed(Adapter adapter, Settings settings, bool ipv4, bool ipv6)
+    {
+        try
+        {
+            return await Probes.Speed(adapter, settings, ipv4, ipv6, speedLifetime.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            try { speedGate.Release(); } catch (ObjectDisposedException) { }
+        }
     }
 
     private static (string? Active, string Message, Dictionary<int, uint[]> Paths, bool Overlay, bool OverlayManaged) Preferred(Settings settings,
@@ -97,8 +155,14 @@ internal sealed class Monitoring(WindowsNetwork windows) : IDisposable
 
     private static Adapter? PhysicalLeader(IReadOnlyList<Adapter> adapters, int family) =>
         adapters.Where(adapter => adapter.Eligible && adapter.Routes.Any(route => route.Key.Family == family))
-            .MinBy(adapter => adapter.Routes.Where(route => route.Key.Family == family)
-                .Min(route => (ulong)route.InterfaceMetric + route.Metric));
+            .OrderBy(adapter => adapter.Routes.Where(route => route.Key.Family == family)
+                .Min(route => (ulong)route.InterfaceMetric + route.Metric))
+            .ThenBy(adapter => adapter.Routes.Where(route => route.Key.Family == family)
+                .Min(route => route.InterfaceMetric))
+            .ThenBy(adapter => adapter.Routes.Where(route => route.Key.Family == family)
+                .Min(route => route.Metric))
+            .ThenBy(adapter => adapter.Index)
+            .FirstOrDefault();
 
     private static bool HasUnmanagedDefaultPrecedence(IReadOnlyList<Adapter> adapters, int family)
     {
@@ -115,5 +179,6 @@ internal sealed class Monitoring(WindowsNetwork windows) : IDisposable
     {
         speedLifetime.Cancel();
         speedLifetime.Dispose();
+        speedGate.Dispose();
     }
 }

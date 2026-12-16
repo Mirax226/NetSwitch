@@ -30,7 +30,10 @@ internal sealed class WindowsNetwork : IRouteStore
                 NetworkInterfaceType.Wwanpp or NetworkInterfaceType.Wwanpp2 => "Mobile broadband",
                 _ when adapter.Description.Contains("RNDIS", StringComparison.OrdinalIgnoreCase) ||
                        adapter.Description.Contains("Remote NDIS", StringComparison.OrdinalIgnoreCase) ||
-                       adapter.Description.Contains("USB Tether", StringComparison.OrdinalIgnoreCase) => "USB tethering",
+                       adapter.Description.Contains("USB Tether", StringComparison.OrdinalIgnoreCase) ||
+                       adapter.Description.Contains("Apple Mobile Device", StringComparison.OrdinalIgnoreCase) ||
+                       adapter.Description.Contains("Android", StringComparison.OrdinalIgnoreCase) ||
+                       adapter.Description.Contains("USB Ethernet", StringComparison.OrdinalIgnoreCase) => "USB tethering",
                 NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet or
                     NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.FastEthernetT =>
                     "Ethernet",
@@ -39,7 +42,13 @@ internal sealed class WindowsNetwork : IRouteStore
             var row = new InterfaceRow { Luid = luid };
             var physical = GetIfEntry2(ref row) == 0 && (row.Flags & 1) != 0 &&
                 adapter.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp) &&
-                !new[] { "VPN", "Tailscale", "WireGuard", "Wintun", "FlClash", "Clash", "Sing-Box", "Hyper-V", "TAP-Windows", "VirtualBox", "VMware" }
+                !new[]
+                {
+                    "VPN", "Tailscale", "WireGuard", "Wintun", "FlClash", "Clash", "Sing-Box", "SingBox",
+                    "Mihomo", "Hiddify", "Nekoray", "WARP", "ZeroTier", "Hamachi", "Radmin", "NordLynx",
+                    "Mullvad", "Proton", "OpenVPN", "Hyper-V", "vEthernet", "WSL", "TAP-Windows",
+                    "VirtualBox", "VMware"
+                }
                     .Any(label => adapter.Description.Contains(label, StringComparison.OrdinalIgnoreCase) ||
                         adapter.Name.Contains(label, StringComparison.OrdinalIgnoreCase));
             IPAddress[] addresses;
@@ -59,23 +68,46 @@ internal sealed class WindowsNetwork : IRouteStore
         return found;
     }
 
-    public IReadOnlyList<DefaultRoute> Read() => Rows().Select(row =>
+    internal static bool HasGlobalIPv6(Adapter adapter) =>
+        adapter.Addresses.Any(ip =>
+            ip.AddressFamily == AddressFamily.InterNetworkV6 &&
+            !ip.IsIPv6LinkLocal &&
+            !ip.IsIPv6SiteLocal &&
+            !ip.IsIPv6Multicast &&
+            !IPAddress.IsLoopback(ip) &&
+            !ip.IsIPv4MappedToIPv6 &&
+            (ip.GetAddressBytes()[0] & 0xe0) == 0x20);
+
+    public IReadOnlyList<DefaultRoute> Read()
     {
-        var luid = row.InterfaceLuid;
-        Check(ConvertInterfaceLuidToGuid(ref luid, out var guid));
-        var entry = new IpInterface { Family = row.NextHop.Family, Luid = luid };
-        Check(GetIpInterfaceEntry(ref entry));
-        return new DefaultRoute(new(guid.ToString("D"), row.NextHop.Family, row.NextHop.ToAddress().ToString()),
-            row.Metric, entry.Metric, entry.UseAutomaticMetric != 0);
-    }).ToArray();
+        const uint ErrorNotFound = 1168;
+        var dedup = new Dictionary<RouteKey, DefaultRoute>();
+        foreach (var row in Rows())
+        {
+            var luid = row.InterfaceLuid;
+            var guidCode = ConvertInterfaceLuidToGuid(ref luid, out var guid);
+            if (guidCode == ErrorNotFound) continue;
+            Check(guidCode);
+            var entry = new IpInterface { Family = row.NextHop.Family, Luid = luid };
+            var ifaceCode = GetIpInterfaceEntry(ref entry);
+            if (ifaceCode == ErrorNotFound) continue;
+            Check(ifaceCode);
+            var key = new RouteKey(guid.ToString("D"), row.NextHop.Family, row.NextHop.ToAddress().ToString());
+            var route = new DefaultRoute(key, row.Metric, entry.Metric, entry.UseAutomaticMetric != 0);
+            if (!dedup.TryGetValue(key, out var existing) || route.Metric < existing.Metric)
+                dedup[key] = route;
+        }
+        return dedup.Values.ToArray();
+    }
 
     public void Replace(RouteChange change)
     {
         if (!Guid.TryParse(change.Key.AdapterId, out var guid)) throw new InvalidDataException("Invalid route interface.");
         Check(ConvertInterfaceGuidToLuid(ref guid, out var luid));
-        var row = Rows().SingleOrDefault(item => item.InterfaceLuid == luid &&
-            item.NextHop.Family == change.Key.Family && item.NextHop.ToAddress().ToString() == change.Key.Gateway);
-        if (row.InterfaceLuid == 0 || row.Metric != change.Before)
+        var matches = Rows().Where(item => item.InterfaceLuid == luid &&
+            item.NextHop.Family == change.Key.Family && item.NextHop.ToAddress().ToString() == change.Key.Gateway).ToArray();
+        var row = matches.FirstOrDefault(item => item.Metric == change.Before);
+        if (row.InterfaceLuid == 0)
             throw new InvalidOperationException("The selected default route changed.");
         row.Metric = change.After;
         Check(SetIpForwardEntry2(ref row));

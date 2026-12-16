@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
-using System.Text.Json;
+using System.Net.Sockets;
 using NetSwitch.Core;
 
 namespace NetSwitch;
@@ -15,21 +15,66 @@ internal sealed class Dashboard : Form
     private readonly SwitchPolicy policy = new();
     private readonly System.Windows.Forms.Timer clock = new() { Interval = 250 };
     private readonly NotifyIcon tray = new() { Visible = true, Text = "NetSwitch" };
+    private readonly ToolTip tips = new() { AutoPopDelay = 5000, InitialDelay = 400 };
     private readonly Dictionary<string, Icon> indicators;
-    private readonly Label heading = new() { AutoSize = true, Font = new("Segoe UI", 20, FontStyle.Bold), Text = "NetSwitch" };
-    private readonly Label summary = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new(8, 0, 0, 0) };
-    private readonly Label notice = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new(8, 0, 8, 0) };
-    private readonly DataGridView grid = new()
+    private readonly Icon? appIcon;
+
+    private readonly BrandBadge brandBadge = new();
+    private readonly Label heading = new() { AutoSize = true, Text = "NetSwitch" };
+    private readonly Label versionTag = new()
     {
-        Dock = DockStyle.Fill, ReadOnly = true, MultiSelect = false, AllowUserToAddRows = false, AllowUserToDeleteRows = false,
-        AllowUserToResizeRows = false, RowHeadersVisible = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect,
-        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BorderStyle = BorderStyle.None, RowTemplate = { Height = 32 },
-        ColumnHeadersHeight = 32, EnableHeadersVisualStyles = false
+        AutoSize = true,
+        Text = typeof(Dashboard).Assembly.GetName().Version is { } v ? $"v{v.Major}.{v.Minor}" : "v1.2"
     };
-    private readonly ComboBox modes = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 112 };
-    private readonly Button toggle = new() { AutoSize = true, Text = "Pause Monitoring" };
-    private readonly Button armButton = new() { AutoSize = true, Text = "Enable Switching" };
+    private readonly StatusPill statePill = new();
+    private readonly StatusPill overlayPill = new() { Visible = false };
+
+    private readonly AlertBanner alertBanner = new();
+    private readonly TableLayoutPanel kpiStrip = new() { Dock = DockStyle.Fill, Margin = new(0, 0, 0, 10) };
+    private readonly MetricCard activeCard = new("Active Connection");
+    private readonly MetricCard scoreCard = new("Quality Score");
+    private readonly MetricCard latencyCard = new("Latency & Jitter");
+    private readonly MetricCard throughputCard = new("Loss & Speed");
+    private readonly LatencySparkline sparkline = new();
+
+    private readonly CardPanel gridCard = new() { Dock = DockStyle.Fill, Padding = new(10, 8, 10, 8), Margin = new(0, 0, 0, 8) };
+    private readonly SmoothGrid grid = new() { Dock = DockStyle.Fill };
+    private readonly ContextMenuStrip gridMenu = new();
+
+    private readonly SegmentedBar modeBar = new("Smart Auto", "Priority", "Manual");
+    private readonly RoundedButton checkNowButton = new() { Text = "Check Now" };
+    private readonly RoundedButton toggle = new() { Text = "Pause" };
+    private readonly RoundedButton armButton = new() { Text = "Enable Switching", Variant = ButtonVariant.Primary };
+    private readonly RoundedButton restoreButton = new() { Text = "Restore Defaults" };
+    private readonly RoundedButton diagnosticsButton = new() { Text = "Diagnostics" };
+    private readonly RoundedButton historyButton = new() { Text = "History" };
+    private readonly RoundedButton settingsButton = new() { Text = "Settings" };
+
+    private readonly RoundedButton moveUpButton = new() { Text = "↑ Move Up" };
+    private readonly RoundedButton moveDownButton = new() { Text = "↓ Move Down" };
+    private readonly RoundedButton manualButton = new() { Text = "Use Manually" };
+    private readonly RoundedButton testSpeedButton = new() { Text = "Test Speed" };
+    private readonly RoundedButton renameButton = new() { Text = "Rename" };
+    private readonly RoundedButton excludeButton = new() { Text = "Exclude" };
+    private readonly RoundedButton speedButton = new() { Text = "Disable Speed" };
+    private readonly RoundedButton inspectButton = new() { Text = "Inspect & Diagnose" };
+
+    private readonly CardPanel footerCard = new() { Dock = DockStyle.Fill, Padding = new(12, 6, 12, 6), Margin = new(0) };
+    private readonly Label notice = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+    private readonly Label countdownLabel = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight };
+
+    private TableLayoutPanel rootLayout = null!;
+    private bool compactKpiMode;
+
+    private readonly Font titleFont = new("Segoe UI Bold", 16.5f, FontStyle.Bold);
+    private readonly Font versionFont = new("Segoe UI Semibold", 8.25f);
+    private readonly Font gridHeaderFont = new("Segoe UI Semibold", 9f);
+    private readonly Font gridBoldFont = new("Segoe UI Semibold", 9.25f);
+    private readonly Font gridSubFont = new("Segoe UI", 8f);
+    private readonly Font badgeFont = new("Segoe UI Semibold", 8.25f);
+
     private ToolStripMenuItem trayActive = null!;
+    private ToolStripMenuItem traySwitchTo = null!;
     private ToolStripMenuItem trayToggle = null!;
     private readonly Dictionary<Mode, ToolStripMenuItem> trayModes = [];
     private readonly List<SwitchEvent> events;
@@ -37,16 +82,17 @@ internal sealed class Dashboard : Form
     private readonly Soak? soak;
     private Monitoring monitor;
     private Settings settings;
+    private ThemePalette palette = ThemePalette.DarkTheme;
     private MonitorSnapshot? snapshot;
     private CancellationTokenSource? activeCycle;
     private Task? cycle;
-    private Task? manualSwitch;
+    private Task<bool>? manualSwitch;
     private DateTimeOffset next = DateTimeOffset.UtcNow;
     private DateTimeOffset? lastSwitch;
     private DateTimeOffset nextRetry;
     private string? lastManualAlert;
     private string status = "";
-    private bool armed, paused, exiting, rendered, busy, manualAlert;
+    private bool armed, paused, exiting, rendered, busy, speedTesting, manualAlert, currentDark;
 
     internal Dashboard(bool startInTray, bool arm, bool restore, Soak? soak)
     {
@@ -59,97 +105,284 @@ internal sealed class Dashboard : Form
         try { events = soak is null ? JsonFile.Read<List<SwitchEvent>>(Preferences.History) ?? [] : []; }
         catch (Exception error) { events = []; status = $"History could not be loaded. {error.Message}"; }
 
-        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Icon = appIcon;
         indicators = new Dictionary<string, Icon>
         {
-            ["Off"] = Indicator(Color.FromArgb(119, 130, 148)), ["Healthy"] = Indicator(Color.FromArgb(43, 171, 106)),
-            ["Degraded"] = Indicator(Color.FromArgb(238, 176, 40)), ["Offline"] = Indicator(Color.FromArgb(220, 76, 80))
+            ["Off"] = Indicator(Color.FromArgb(119, 130, 148)),
+            ["Healthy"] = Indicator(Color.FromArgb(16, 185, 129)),
+            ["Degraded"] = Indicator(Color.FromArgb(245, 158, 11)),
+            ["Offline"] = Indicator(Color.FromArgb(239, 68, 68))
         };
         tray.Icon = indicators["Off"];
         Build();
         SetMode(settings.Mode, save: false);
         Theme();
-        lastSwitch = events.LastOrDefault(item => item.Outcome == "Switched")?.At;
+        lastSwitch = events.LastOrDefault(item => item.Outcome.StartsWith("Switched", StringComparison.OrdinalIgnoreCase))?.At;
 
         if (soak is null && routing.RecoveryPending)
         {
             if (Program.Elevated) TryRestore();
-            else status = "Recovery pending. Use Restore Windows Defaults to complete it with Administrator access.";
+            else status = "Recovery pending. Use Restore Defaults to complete it with Administrator access.";
         }
         else if (restore) status = "No saved routing changes to restore.";
         if (arm && Program.Elevated && !routing.RecoveryPending && !restore) armed = true;
-        armButton.Enabled = !armed;
+        UpdateControlsState();
+        DrawSummary();
         clock.Tick += (_, _) => Tick();
         clock.Start();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        ThemePalette.ApplyTitleBar(this, currentDark);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        ApplyMetricsForDpi();
+        ApplyResponsiveLayout();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (rootLayout is not null) ApplyResponsiveLayout();
     }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
         if (startInTray) Hide();
+        else Bounds = ThemePalette.ClampToScreen(Bounds);
         soak?.Ready(tray.Visible && tray.Icon is not null, tray.ContextMenuStrip?.Items.Count ?? 0);
     }
 
     protected override bool ShowWithoutActivation => startInTray;
 
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        switch (keyData)
+        {
+            case Keys.F5: CheckNow(); return true;
+            case Keys.Control | Keys.D: ShowDiagnostics(Selected()?.Adapter.Id); return true;
+            case Keys.Control | Keys.H: ShowHistory(); return true;
+            case Keys.Control | Keys.Oemcomma: EditSettings(); return true;
+            case Keys.Alt | Keys.Up: MovePriority(-1); return true;
+            case Keys.Alt | Keys.Down: MovePriority(1); return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
     private void Build()
     {
         Text = "NetSwitch";
-        Font = new("Segoe UI", 10);
-        MinimumSize = new(760, 500);
-        ClientSize = new(1130, 610);
+        Font = new("Segoe UI", 9.25f);
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
-
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(18), ColumnCount = 1, RowCount = 6 };
-        foreach (var height in new[] { 50, 64, 74 }) layout.RowStyles.Add(new(SizeType.Absolute, height));
-        layout.RowStyles.Add(new(SizeType.Percent, 100));
-        layout.RowStyles.Add(new(SizeType.Absolute, 72));
-        layout.RowStyles.Add(new(SizeType.Absolute, 48));
-        Controls.Add(layout);
-        layout.Controls.Add(heading);
-        layout.Controls.Add(summary);
-
-        var actions = Bar();
-        actions.Controls.Add(modes);
-        toggle.Click += (_, _) => TogglePause();
-        actions.Controls.Add(toggle);
-        armButton.Click += (_, _) => EnableSwitching();
-        actions.Controls.Add(armButton);
-        actions.Controls.Add(Action("Restore Windows Defaults", Restore));
-        actions.Controls.Add(Action("Settings", EditSettings));
-        actions.Controls.Add(Action("Switch History", ShowHistory));
-        layout.Controls.Add(actions);
-        modes.Items.AddRange(["Smart Auto", "Priority", "Manual"]);
-        modes.SelectedIndexChanged += (_, _) => { if (modes.SelectedIndex >= 0) SetMode((Mode)modes.SelectedIndex); };
-
-        foreach (var column in new (string Name, float Width)[]
+        DoubleBuffered = true;
+        ThemePalette.FitToScreen(this, 1220, 700, 820, 540);
+        if (soak is null)
         {
-            ("Network", 155), ("Type", 95), ("Health", 78), ("Score", 45), ("Latency", 62),
-            ("Probe loss", 67), ("Jitter", 54), ("Speed", 64), ("Priority", 51), ("Route", 70)
+            try
+            {
+                if (JsonFile.Read<UiStateData>(Preferences.UiState) is { Width: >= 820, Height: >= 540 } saved)
+                {
+                    var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+                    ClientSize = new Size(Math.Min(saved.Width, Math.Max(820, area.Width - 24)),
+                        Math.Min(saved.Height, Math.Max(540, area.Height - 24)));
+                    if (saved.Maximized) WindowState = FormWindowState.Maximized;
+                }
+            }
+            catch { }
+        }
+
+        rootLayout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(16, 12, 16, 12), ColumnCount = 1, RowCount = 7 };
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 44));   // 0: Header
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 42));   // 1: Mode & Switching Controls Bar
+        rootLayout.RowStyles.Add(new(SizeType.AutoSize));       // 2: Contextual Alert Banner
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 108));  // 3: Hero KPI Strip + Sparkline
+        rootLayout.RowStyles.Add(new(SizeType.Percent, 100));   // 4: Connections Grid Card
+        rootLayout.RowStyles.Add(new(SizeType.AutoSize));       // 5: Adapter Actions Bar (wraps cleanly)
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 40));   // 6: Footer Status Card
+        Controls.Add(rootLayout);
+
+        // Row 0: Brand + Status Pills + Utility buttons
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new(0, 0, 0, 4) };
+        header.ColumnStyles.Add(new(SizeType.Percent, 64));
+        header.ColumnStyles.Add(new(SizeType.Percent, 36));
+
+        var brand = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new(0), Padding = new(0, 2, 0, 0) };
+        brandBadge.Margin = new(0, 2, 10, 0);
+        heading.Font = titleFont;
+        heading.Margin = new(0, 1, 6, 0);
+        versionTag.Font = versionFont;
+        versionTag.Margin = new(0, 11, 10, 0);
+        statePill.Margin = new(0, 5, 8, 0);
+        overlayPill.Margin = new(0, 5, 8, 0);
+        brand.Controls.AddRange([brandBadge, heading, versionTag, statePill, overlayPill]);
+        header.Controls.Add(brand, 0, 0);
+
+        var utilActions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
+            Padding = new(0, 3, 0, 0), Margin = new(0)
+        };
+        settingsButton.Click += (_, _) => EditSettings();
+        historyButton.Click += (_, _) => ShowHistory();
+        diagnosticsButton.Click += (_, _) => ShowDiagnostics(Selected()?.Adapter.Id);
+        tips.SetToolTip(diagnosticsButton, "Inspect live HTTPS probes, routes, and recommendations (Ctrl+D)");
+        tips.SetToolTip(historyButton, "View switch history and reasons (Ctrl+H)");
+        tips.SetToolTip(settingsButton, "Configure presets, thresholds, and appearance (Ctrl+,)");
+        foreach (Control ctrl in new Control[] { settingsButton, historyButton, diagnosticsButton })
+        {
+            ctrl.Margin = new(8, 0, 0, 0);
+            utilActions.Controls.Add(ctrl);
+        }
+        header.Controls.Add(utilActions, 1, 0);
+        rootLayout.Controls.Add(header, 0, 0);
+
+        // Row 1: Mode & Switching Controls Bar
+        var controlBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new(0, 0, 0, 6) };
+        controlBar.ColumnStyles.Add(new(SizeType.Percent, 58));
+        controlBar.ColumnStyles.Add(new(SizeType.Percent, 42));
+
+        var leftControls = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new(0, 2, 0, 0), Margin = new(0) };
+        modeBar.SelectedIndexChanged += (_, _) => { if (modeBar.SelectedIndex >= 0) SetMode((Mode)modeBar.SelectedIndex); };
+        modeBar.Margin = new(0, 1, 8, 0);
+        checkNowButton.Click += (_, _) => CheckNow();
+        checkNowButton.Margin = new(0, 1, 8, 0);
+        toggle.Click += (_, _) => TogglePause();
+        toggle.Margin = new(0, 1, 8, 0);
+        tips.SetToolTip(checkNowButton, "Run an immediate probe cycle now (F5)");
+        tips.SetToolTip(toggle, "Pause or resume background connection monitoring");
+        leftControls.Controls.AddRange([modeBar, checkNowButton, toggle]);
+        controlBar.Controls.Add(leftControls, 0, 0);
+
+        var rightControls = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
+            Padding = new(0, 2, 0, 0), Margin = new(0)
+        };
+        restoreButton.Click += (_, _) => Restore();
+        restoreButton.Margin = new(8, 1, 0, 0);
+        armButton.Click += (_, _) => EnableSwitching();
+        armButton.Margin = new(8, 1, 0, 0);
+        tips.SetToolTip(armButton, "Approve Administrator access to let NetSwitch manage Windows routing metrics");
+        tips.SetToolTip(restoreButton, "Restore original Windows route & interface metrics and disable switching");
+        rightControls.Controls.AddRange([restoreButton, armButton]);
+        controlBar.Controls.Add(rightControls, 1, 0);
+        rootLayout.Controls.Add(controlBar, 0, 1);
+
+        // Row 2: Contextual Alert Banner
+        alertBanner.Height = ThemePalette.Scale(this, 42);
+        alertBanner.Margin = new(0, 0, 0, 8);
+        rootLayout.Controls.Add(alertBanner, 0, 2);
+
+        // Row 3: Hero KPI Strip + Sparkline (responsive 1-row or 2-row)
+        rootLayout.Controls.Add(kpiStrip, 0, 3);
+        ApplyResponsiveLayout(force: true);
+
+        // Row 4: Connections Grid inside CardPanel
+        foreach (var column in new (string Name, float Width, DataGridViewContentAlignment Align)[]
+        {
+            ("Network", 175, DataGridViewContentAlignment.MiddleLeft),
+            ("Type", 96, DataGridViewContentAlignment.MiddleLeft),
+            ("Health", 88, DataGridViewContentAlignment.MiddleCenter),
+            ("Score", 68, DataGridViewContentAlignment.MiddleCenter),
+            ("Latency", 68, DataGridViewContentAlignment.MiddleRight),
+            ("Probe loss", 72, DataGridViewContentAlignment.MiddleRight),
+            ("Jitter", 60, DataGridViewContentAlignment.MiddleRight),
+            ("Speed", 72, DataGridViewContentAlignment.MiddleRight),
+            ("Priority", 54, DataGridViewContentAlignment.MiddleCenter),
+            ("Route", 80, DataGridViewContentAlignment.MiddleCenter)
         })
         {
             var index = grid.Columns.Add(column.Name, column.Name);
-            grid.Columns[index].FillWeight = column.Width;
-            grid.Columns[index].SortMode = DataGridViewColumnSortMode.NotSortable;
+            var col = grid.Columns[index];
+            col.FillWeight = column.Width;
+            col.SortMode = DataGridViewColumnSortMode.NotSortable;
+            col.DefaultCellStyle.Alignment = column.Align;
+            col.HeaderCell.Style.Alignment = column.Align;
         }
-        grid.CellDoubleClick += (_, args) => { if (args.RowIndex >= 0) ShowDetails(); };
-        layout.Controls.Add(grid);
-        var adapterActions = Bar();
-        adapterActions.Controls.Add(Action("Move Up", () => MovePriority(-1)));
-        adapterActions.Controls.Add(Action("Move Down", () => MovePriority(1)));
-        adapterActions.Controls.Add(Action("Rename", Rename));
-        adapterActions.Controls.Add(Action("Exclude / Include", () => ChangeAdapter(options => options with { Excluded = !options.Excluded })));
-        adapterActions.Controls.Add(Action("Toggle Speed Test", () => ChangeAdapter(options => options with { DisableSpeed = !options.DisableSpeed })));
-        adapterActions.Controls.Add(Action("Use Manually", Manual));
-        adapterActions.Controls.Add(Action("Network Details", ShowDetails));
-        layout.Controls.Add(adapterActions);
-        layout.Controls.Add(notice);
+        grid.EmptyMessage = "Scanning physical network interfaces…";
+        grid.CellPainting += PaintGridCell;
+        grid.CellDoubleClick += (_, args) => { if (args.RowIndex >= 0) ShowDiagnostics(Selected()?.Adapter.Id); };
+        grid.SelectionChanged += (_, _) => { UpdateControlsState(); UpdateSparkline(); };
+        grid.CellMouseDown += (_, args) =>
+        {
+            if (args.Button == MouseButtons.Right && args.RowIndex >= 0)
+            {
+                grid.ClearSelection();
+                grid.Rows[args.RowIndex].Selected = true;
+                grid.CurrentCell = grid.Rows[args.RowIndex].Cells[0];
+            }
+        };
 
+        gridMenu.Items.Add("Use Manually", null, (_, _) => Manual());
+        gridMenu.Items.Add("Run Speed Test Now", null, (_, _) => RunSpeedNow());
+        gridMenu.Items.Add("Inspect & Diagnose", null, (_, _) => ShowDiagnostics(Selected()?.Adapter.Id));
+        gridMenu.Items.Add(new ToolStripSeparator());
+        gridMenu.Items.Add("Move Up in Priority", null, (_, _) => MovePriority(-1));
+        gridMenu.Items.Add("Move Down in Priority", null, (_, _) => MovePriority(1));
+        gridMenu.Items.Add(new ToolStripSeparator());
+        gridMenu.Items.Add("Rename…", null, (_, _) => Rename());
+        gridMenu.Items.Add("Exclude / Include", null, (_, _) => ChangeAdapter(options => options with { Excluded = !options.Excluded }));
+        gridMenu.Items.Add("Toggle Speed Test", null, (_, _) => ChangeAdapter(options => options with { DisableSpeed = !options.DisableSpeed }));
+        grid.ContextMenuStrip = gridMenu;
+
+        gridCard.Controls.Add(grid);
+        rootLayout.Controls.Add(gridCard, 0, 4);
+
+        // Row 5: Adapter action toolbar (wraps cleanly on narrow/high-DPI screens)
+        var adapterActions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new(0, 2, 0, 4), Margin = new(0)
+        };
+        moveUpButton.Click += (_, _) => MovePriority(-1);
+        moveDownButton.Click += (_, _) => MovePriority(1);
+        manualButton.Click += (_, _) => Manual();
+        testSpeedButton.Click += (_, _) => RunSpeedNow();
+        renameButton.Click += (_, _) => Rename();
+        excludeButton.Click += (_, _) => ChangeAdapter(options => options with { Excluded = !options.Excluded });
+        speedButton.Click += (_, _) => ChangeAdapter(options => options with { DisableSpeed = !options.DisableSpeed });
+        inspectButton.Click += (_, _) => ShowDiagnostics(Selected()?.Adapter.Id);
+        tips.SetToolTip(moveUpButton, "Move selected connection higher in Priority order (Alt+Up)");
+        tips.SetToolTip(moveDownButton, "Move selected connection lower in Priority order (Alt+Down)");
+        tips.SetToolTip(manualButton, "Switch immediately to this connection (requires Switching enabled)");
+        tips.SetToolTip(testSpeedButton, "Run an immediate download speed test on the selected connection");
+        foreach (var btn in new[] { moveUpButton, moveDownButton, manualButton, testSpeedButton, renameButton, excludeButton, speedButton, inspectButton })
+        {
+            btn.Margin = new(0, 2, 8, 2);
+            adapterActions.Controls.Add(btn);
+        }
+        rootLayout.Controls.Add(adapterActions, 0, 5);
+
+        // Row 6: Footer status card
+        var footerLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new(0), BackColor = Color.Transparent };
+        footerLayout.ColumnStyles.Add(new(SizeType.Percent, 100));
+        footerLayout.ColumnStyles.Add(new(SizeType.AutoSize));
+        notice.Font = new("Segoe UI", 8.5f);
+        notice.BackColor = Color.Transparent;
+        countdownLabel.Font = new("Segoe UI Semibold", 8.5f);
+        countdownLabel.BackColor = Color.Transparent;
+        countdownLabel.AutoSize = true;
+        countdownLabel.Margin = new(12, 4, 0, 0);
+        footerLayout.Controls.Add(notice, 0, 0);
+        footerLayout.Controls.Add(countdownLabel, 1, 0);
+        footerCard.Controls.Add(footerLayout);
+        rootLayout.Controls.Add(footerCard, 0, 6);
+
+        // Tray context menu (preserving WindowsTests contract: "Restore Original Settings" and last item "Exit")
         var menu = new ContextMenuStrip();
         menu.Items.Add("Open NetSwitch", null, (_, _) => Open());
         trayActive = new ToolStripMenuItem("Active Connection: —") { Enabled = false };
         menu.Items.Add(trayActive);
+        traySwitchTo = new ToolStripMenuItem("Switch To");
+        traySwitchTo.DropDownItems.Add(new ToolStripMenuItem("Waiting for scan…") { Enabled = false });
+        menu.Items.Add(traySwitchTo);
         menu.Items.Add(new ToolStripSeparator());
         foreach (var mode in Enum.GetValues<Mode>())
         {
@@ -157,24 +390,86 @@ internal sealed class Dashboard : Form
             trayModes.Add(mode, item);
             menu.Items.Add(item);
         }
+        menu.Items.Add(new ToolStripSeparator());
         trayToggle = new ToolStripMenuItem("Pause", null, (_, _) => TogglePause());
         menu.Items.Add(trayToggle);
+        menu.Items.Add("Diagnostics", null, (_, _) => { Open(); ShowDiagnostics(Selected()?.Adapter.Id); });
         menu.Items.Add("Restore Original Settings", null, (_, _) => Restore());
         menu.Items.Add("Exit", null, (_, _) => Exit());
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => Open();
+
+        ApplyMetricsForDpi();
     }
 
-    private static FlowLayoutPanel Bar() => new()
+    private void ApplyMetricsForDpi()
     {
-        Dock = DockStyle.Fill, WrapContents = true, Padding = new(0, 6, 0, 4)
-    };
+        var rowH = ThemePalette.Scale(this, 48);
+        grid.RowTemplate.Height = rowH;
+        foreach (DataGridViewRow row in grid.Rows) row.Height = rowH;
+        grid.ColumnHeadersHeight = ThemePalette.Scale(this, 36);
+        rootLayout.RowStyles[0].Height = ThemePalette.Scale(this, 44);
+        rootLayout.RowStyles[1].Height = ThemePalette.Scale(this, 42);
+        alertBanner.Height = ThemePalette.Scale(this, 42);
+        rootLayout.RowStyles[6].Height = ThemePalette.Scale(this, 40);
+    }
 
-    private static Button Action(string label, Action click)
+    private void ApplyResponsiveLayout(bool force = false)
     {
-        var button = new Button { Text = label, AutoSize = true, MinimumSize = new(0, 28) };
-        button.Click += (_, _) => click();
-        return button;
+        var logicalWidth = ClientSize.Width * 96.0 / Math.Max(96, DeviceDpi);
+        var nextCompact = logicalWidth < 980;
+        if (!force && nextCompact == compactKpiMode) return;
+        compactKpiMode = nextCompact;
+
+        kpiStrip.SuspendLayout();
+        kpiStrip.Controls.Clear();
+        kpiStrip.ColumnStyles.Clear();
+        kpiStrip.RowStyles.Clear();
+
+        if (compactKpiMode)
+        {
+            kpiStrip.ColumnCount = 4;
+            kpiStrip.RowCount = 2;
+            for (var i = 0; i < 4; i++) kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 25));
+            kpiStrip.RowStyles.Add(new(SizeType.Percent, 56));
+            kpiStrip.RowStyles.Add(new(SizeType.Percent, 44));
+            activeCard.Margin = new(0, 0, 8, 8);
+            scoreCard.Margin = new(0, 0, 8, 8);
+            latencyCard.Margin = new(0, 0, 8, 8);
+            throughputCard.Margin = new(0, 0, 0, 8);
+            sparkline.Margin = new(0);
+            kpiStrip.Controls.Add(activeCard, 0, 0);
+            kpiStrip.Controls.Add(scoreCard, 1, 0);
+            kpiStrip.Controls.Add(latencyCard, 2, 0);
+            kpiStrip.Controls.Add(throughputCard, 3, 0);
+            kpiStrip.Controls.Add(sparkline, 0, 1);
+            kpiStrip.SetColumnSpan(sparkline, 4);
+            rootLayout.RowStyles[3].Height = ThemePalette.Scale(this, 178);
+        }
+        else
+        {
+            kpiStrip.ColumnCount = 5;
+            kpiStrip.RowCount = 1;
+            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 21));
+            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 17));
+            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 18));
+            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 18));
+            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 26));
+            kpiStrip.RowStyles.Add(new(SizeType.Percent, 100));
+            activeCard.Margin = new(0, 0, 8, 0);
+            scoreCard.Margin = new(0, 0, 8, 0);
+            latencyCard.Margin = new(0, 0, 8, 0);
+            throughputCard.Margin = new(0, 0, 8, 0);
+            sparkline.Margin = new(0);
+            kpiStrip.Controls.Add(activeCard, 0, 0);
+            kpiStrip.Controls.Add(scoreCard, 1, 0);
+            kpiStrip.Controls.Add(latencyCard, 2, 0);
+            kpiStrip.Controls.Add(throughputCard, 3, 0);
+            kpiStrip.Controls.Add(sparkline, 4, 0);
+            kpiStrip.SetColumnSpan(sparkline, 1);
+            rootLayout.RowStyles[3].Height = ThemePalette.Scale(this, 108);
+        }
+        kpiStrip.ResumeLayout();
     }
 
     private void Tick()
@@ -190,12 +485,11 @@ internal sealed class Dashboard : Form
     {
         using var cancellation = new CancellationTokenSource();
         activeCycle = cancellation;
-        var started = DateTimeOffset.UtcNow;
         var readPaused = paused;
+        var switchedThisCycle = false;
         try
         {
-            // Clone options so edits on the UI thread cannot race probes or native reads.
-            var options = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(settings))!;
+            var options = settings.DeepCopy();
             var result = await Task.Run(() => monitor.Read(options, readPaused, cancellation.Token), cancellation.Token);
             if (cancellation.IsCancellationRequested || exiting) return;
             snapshot = result;
@@ -222,39 +516,41 @@ internal sealed class Dashboard : Form
                 if (!unhealthy) manualAlert = false;
             }
             if (!armed || (result.Overlay && !result.OverlayManaged) || DateTimeOffset.UtcNow < nextRetry || cancellation.IsCancellationRequested) return;
-            var target = policy.Choose(settings, automatic, result.Active, DateTimeOffset.UtcNow, lastSwitch);
-            if (target is not null) await SwitchTo(target);
+            var decision = policy.ChooseWithReason(settings, automatic, result.Active, DateTimeOffset.UtcNow, lastSwitch);
+            if (decision.TargetId is not null)
+                switchedThisCycle = await SwitchTo(decision.TargetId, decision.Reason, notify: settings.NotifyOnSwitch);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception error) { status = error.Message; soak?.Error(error); }
         finally
         {
             activeCycle = null;
-            next = started.AddSeconds(settings.IntervalSeconds);
+            var delaySeconds = switchedThisCycle ? Math.Max(settings.IntervalSeconds, 8) : settings.IntervalSeconds;
+            next = DateTimeOffset.UtcNow.AddSeconds(delaySeconds);
         }
     }
 
-    private async Task SwitchTo(string id)
+    private async Task<bool> SwitchTo(string id, string reason, bool notify = false)
     {
-        if (busy || !armed || snapshot is null) return;
+        if (busy || !armed || snapshot is null) return false;
         var target = snapshot.Networks.FirstOrDefault(item => item.Adapter.Id == id && item.Adapter.Eligible);
-        if (target is null || Excluded(id)) return;
+        if (target is null || Excluded(id)) return false;
         var families = new HashSet<int>();
         if (target.Quality?.IPv4 == true) families.Add(2);
         if (target.Quality?.IPv6 == true) families.Add(23);
-        if (families.Count == 0) { status = "Wait for a successful direct HTTPS check on this connection."; return; }
+        if (families.Count == 0) { status = "Wait for a successful direct HTTPS check on this connection."; return false; }
         var managed = snapshot.Networks.Where(item => item.Adapter.Eligible && !Excluded(item.Adapter.Id))
             .Select(item => item.Adapter.Id).ToHashSet(StringComparer.Ordinal);
         var destinations = Probes.Endpoints(settings).Where(endpoint => families.Contains((int)endpoint.Address.AddressFamily)).ToArray();
         var timeout = settings.TimeoutMs;
         var name = DisplayName(target.Adapter);
         busy = true;
+        UpdateControlsState();
         try
         {
             var overlayManaged = snapshot.Overlay && snapshot.OverlayManaged;
             await Task.Run(() =>
             {
-                // Recheck the current egress before writes, including after a manual selection.
                 var adapters = WindowsNetwork.Discover(windows.Read());
                 if (!overlayManaged && destinations.Any(endpoint => WindowsNetwork.Best(endpoint.Address) is { } path &&
                     path.Index != target.Adapter.Index && !adapters.Any(adapter => adapter.Index == path.Index && managed.Contains(adapter.Id))))
@@ -263,8 +559,14 @@ internal sealed class Dashboard : Form
                     Probes.VerifyDefault(target.Adapter, destinations, timeout, overlayManaged, windows).GetAwaiter().GetResult());
             });
             lastSwitch = DateTimeOffset.UtcNow;
-            status = $"Switched to {name}.";
-            Log(name, "Switched");
+            var outcome = string.IsNullOrWhiteSpace(reason) ? "Switched" : $"Switched — {reason}";
+            status = $"Switched to {name} ({reason}).";
+            Log(name, outcome);
+            if (notify && soak is null)
+                tray.ShowBalloonTip(3500, "NetSwitch", $"Switched to {name} ({reason})", ToolTipIcon.Info);
+            if (snapshot is not null) snapshot = snapshot with { Active = id };
+            Render();
+            return true;
         }
         catch (Exception error)
         {
@@ -273,45 +575,153 @@ internal sealed class Dashboard : Form
             Log(name, status);
             try
             {
-                if (JsonFile.Read<RouteJournal>(Preferences.Journal)?.Pending is not null)
-                {
+                var journal = JsonFile.Read<RouteJournal>(Preferences.Journal);
+                if (journal is not null && (journal.Pending is not null || journal.PendingInterfaces is not null))
                     armed = false;
-                    armButton.Enabled = true;
-                }
             }
-            catch (Exception journalError) { status += $" Recovery read failed. {journalError.Message}"; armed = false; }
+            catch (Exception journalError)
+            {
+                status += $" Recovery read failed. {journalError.Message}";
+                armed = false;
+            }
+            return false;
         }
-        finally { busy = false; }
+        finally
+        {
+            busy = false;
+            UpdateControlsState();
+        }
     }
 
     private void Render()
     {
         if (snapshot is null) return;
-        var selected = Selected()?.Adapter.Id;
+        var selectedId = Selected()?.Adapter.Id;
         var top = grid.FirstDisplayedScrollingRowIndex;
+
+        grid.EmptyMessage = paused ? "Monitoring paused — click Resume to continue."
+            : "No physical network adapters detected.";
+
         grid.SuspendLayout();
-        grid.Rows.Clear();
-        foreach (var (item, index) in snapshot.Networks.Select((item, index) => (item, index)))
+        var sameOrder = grid.RowCount == snapshot.Networks.Length &&
+            Enumerable.Range(0, grid.RowCount).All(i => (grid.Rows[i].Tag as Readout)?.Adapter.Id == snapshot.Networks[i].Adapter.Id);
+        if (!sameOrder)
         {
+            grid.Rows.Clear();
+            var rowH = ThemePalette.Scale(this, 48);
+            for (var i = 0; i < snapshot.Networks.Length; i++)
+            {
+                var idx = grid.Rows.Add();
+                grid.Rows[idx].Height = rowH;
+            }
+        }
+
+        for (var index = 0; index < snapshot.Networks.Length; index++)
+        {
+            var item = snapshot.Networks[index];
             var adapter = item.Adapter;
             var quality = paused ? null : item.Quality;
+            var excluded = Excluded(adapter.Id);
+            var speedDisabled = !settings.SpeedEnabled || Options(adapter.Id).DisableSpeed;
             var route = adapter.Id == snapshot.Active ? "Active" :
-                snapshot.Preferred.Values.Any(paths => paths.Contains(adapter.Index)) ? "Preferred" : "Standby";
-            var glyph = adapter.Kind switch { "Wi-Fi" => "◔", "USB tethering" => "↔", "Mobile broadband" => "▴", _ => "◇" };
-            var row = grid.Rows[grid.Rows.Add($"{glyph}  {DisplayName(adapter)}", adapter.Kind,
-                Excluded(adapter.Id) ? "Excluded" : paused ? "Paused" : !adapter.Up ? "Offline" :
-                quality?.Status.ToString() ?? "Unknown", quality?.State.Score?.ToString() ?? "—",
-                Metric(quality?.Latency, "ms"), Metric(quality?.Loss, "%"), Metric(quality?.Jitter, "ms"),
-                Metric(quality?.Mbps, "Mb/s"), index + 1, route)];
+                excluded ? "Excluded" :
+                !adapter.Up ? "Offline" :
+                IsPreferredForRoutableFamily(adapter, snapshot.Preferred) ? "Preferred" : "Standby";
+            var health = excluded ? "Excluded" : paused ? "Paused" : !adapter.Up ? "Offline" :
+                quality?.Status.ToString() ?? "Unknown";
+
+            var row = grid.Rows[index];
+            row.Cells[0].Value = DisplayName(adapter);
+            row.Cells[1].Value = adapter.Kind;
+            row.Cells[2].Value = health;
+            row.Cells[3].Value = quality?.State.Score?.ToString() ?? "—";
+            row.Cells[4].Value = Metric(quality?.Latency, "ms");
+            row.Cells[5].Value = Metric(quality?.Loss, "%");
+            row.Cells[6].Value = Metric(quality?.Jitter, "ms");
+            row.Cells[7].Value = speedDisabled ? "Off" : Metric(quality?.Mbps, "Mb/s");
+            row.Cells[8].Value = index + 1;
+            row.Cells[9].Value = route;
             row.Tag = item;
-            if (selected == adapter.Id) row.Selected = true;
+            if (!sameOrder && selectedId == adapter.Id) row.Selected = true;
         }
-        if (top >= 0 && top < grid.RowCount) grid.FirstDisplayedScrollingRowIndex = top;
-        if (selected is not null && grid.SelectedRows.Count > 0 && grid.SelectedRows[0].Tag is Readout match &&
-            match.Adapter.Id == selected) grid.CurrentCell = grid.SelectedRows[0].Cells[0];
+
+        if (!sameOrder)
+        {
+            if (top >= 0 && top < grid.RowCount) grid.FirstDisplayedScrollingRowIndex = top;
+            if (selectedId is not null && grid.SelectedRows.Count > 0 && grid.SelectedRows[0].Tag is Readout match &&
+                match.Adapter.Id == selectedId) grid.CurrentCell = grid.SelectedRows[0].Cells[0];
+        }
         grid.ResumeLayout();
+        grid.Invalidate();
         rendered = true;
+        RebuildTraySwitchMenu();
+        UpdateControlsState();
+        UpdateSparkline();
         DrawSummary();
+    }
+
+    private void RebuildTraySwitchMenu()
+    {
+        traySwitchTo.DropDownItems.Clear();
+        if (snapshot is null)
+        {
+            traySwitchTo.DropDownItems.Add(new ToolStripMenuItem("Waiting for scan…") { Enabled = false });
+            return;
+        }
+        var eligible = snapshot.Networks.Where(n => n.Adapter.Eligible && !Excluded(n.Adapter.Id)).ToArray();
+        if (eligible.Length == 0)
+        {
+            traySwitchTo.DropDownItems.Add(new ToolStripMenuItem("No eligible connections") { Enabled = false });
+            return;
+        }
+        foreach (var item in eligible)
+        {
+            var id = item.Adapter.Id;
+            var scoreText = item.Quality?.State.Score is { } s ? $" • {s}" : "";
+            var latText = item.Quality?.Latency is { } l ? $" • {l:0} ms" : "";
+            var label = $"{DisplayName(item.Adapter)}{scoreText}{latText}";
+            var menuItem = new ToolStripMenuItem(label, null, (_, _) => SwitchFromTray(id))
+            {
+                Checked = id == snapshot.Active,
+                Enabled = armed && !paused && !busy
+            };
+            traySwitchTo.DropDownItems.Add(menuItem);
+        }
+        ThemePalette.StyleItems(traySwitchTo.DropDownItems, palette);
+    }
+
+    private async void SwitchFromTray(string adapterId)
+    {
+        try
+        {
+            if (busy || !armed || paused) return;
+            manualSwitch = SwitchTo(adapterId, "Tray manual switch", notify: settings.NotifyOnSwitch);
+            if (await manualSwitch)
+            {
+                settings.ManualAdapterId = adapterId;
+                SetMode(Mode.Manual, save: false);
+                Save();
+                next = DateTimeOffset.UtcNow.AddSeconds(Math.Max(settings.IntervalSeconds, 8));
+            }
+        }
+        catch (Exception error) { status = error.Message; }
+    }
+
+    private static bool IsPreferredForRoutableFamily(Adapter adapter, Dictionary<int, uint[]> preferred)
+    {
+        if (preferred.TryGetValue((int)AddressFamily.InterNetwork, out var v4) && v4.Contains(adapter.Index))
+            return true;
+        if (WindowsNetwork.HasGlobalIPv6(adapter) &&
+            preferred.TryGetValue((int)AddressFamily.InterNetworkV6, out var v6) && v6.Contains(adapter.Index))
+            return true;
+        return false;
+    }
+
+    private void UpdateSparkline()
+    {
+        var target = Selected() ?? snapshot?.Networks.FirstOrDefault(item => item.Adapter.Id == snapshot.Active);
+        if (target is null) sparkline.SetSamples("", []);
+        else sparkline.SetSamples(DisplayName(target.Adapter), target.LatencyHistory);
     }
 
     private void DrawSummary()
@@ -319,34 +729,212 @@ internal sealed class Dashboard : Form
         var active = snapshot?.Networks.FirstOrDefault(item => item.Adapter.Id == snapshot.Active);
         var quality = paused ? null : active?.Quality;
         var name = active is null ? "—" : DisplayName(active.Adapter);
+        var displayActiveName = name;
         if (snapshot?.Overlay == true)
-            name = snapshot.OverlayManaged
+            displayActiveName = snapshot.OverlayManaged
                 ? (active is null ? "Proxy/TUN overlay" : $"{name} (Proxy/TUN)")
-                : (active is null ? "Unmanaged route" : $"{name} / unmanaged route");
+                : (active is null ? "Unmanaged route" : $"{name} / unmanaged");
+
+        var healthText = paused ? "Paused" : quality?.Status.ToString() ?? "Unknown";
+        var healthColor = HealthColor(quality?.Status, paused);
+        activeCard.SetData(name, active is null ? ModeName(settings.Mode) : $"{active.Adapter.Kind}  •  {healthText}  •  {ModeName(settings.Mode)}", healthColor);
+
+        var score = quality?.State.Score;
+        scoreCard.SetData(score is { } s ? $"{s} / 100" : "—",
+            score is { } ? $"Health: {healthText}" : paused ? "Monitoring paused" : "Collecting samples…",
+            score is >= 85 ? palette.Success : score is >= 70 ? palette.Accent : score is >= 50 ? palette.Warning : palette.Danger,
+            score);
+
+        latencyCard.SetData(Metric(quality?.Latency, "ms"),
+            $"Jitter: {Metric(quality?.Jitter, "ms")}  •  DNS: {ShortBool(quality?.Dns)}",
+            quality?.Latency is { } lat && lat >= settings.PoorLatencyMs ? palette.Warning : palette.Accent);
+
+        var activeSpeedOff = active is not null && (!settings.SpeedEnabled || Options(active.Adapter.Id).DisableSpeed);
+        throughputCard.SetData(activeSpeedOff ? "Off" : Metric(quality?.Mbps, "Mb/s"),
+            $"Probe loss: {Metric(quality?.Loss, "%")}  •  HTTPS: {ShortBool(quality?.Https)}",
+            quality?.Loss is { } loss && loss >= settings.PoorLossPercent ? palette.Danger : palette.Success);
+
+        // Header status pills
+        if (paused) statePill.SetState("Paused", palette.TextSecondary, palette.SurfaceAlt);
+        else if (routing.RecoveryPending && !armed) statePill.SetState("Recovery Pending", palette.Warning, palette.WarningSoft);
+        else if (armed) statePill.SetState("Switching Active", palette.Success, palette.SuccessSoft);
+        else statePill.SetState("Monitoring Only", palette.Accent, palette.AccentSoft);
+
+        if (snapshot?.Overlay == true)
+        {
+            overlayPill.Visible = true;
+            if (snapshot.OverlayManaged) overlayPill.SetState("Proxy/TUN Managed", palette.Info, palette.InfoSoft);
+            else overlayPill.SetState("Unmanaged Overlay", palette.Warning, palette.WarningSoft);
+        }
+        else overlayPill.Visible = false;
+
+        // Contextual Alert Banner
+        var managedTested = snapshot?.Networks.Where(n => n.Adapter.Eligible && !Excluded(n.Adapter.Id) && n.Quality is not null).ToArray() ?? [];
+        if (routing.RecoveryPending && !armed)
+            alertBanner.ShowAlert(AlertSeverity.Danger, "Saved Windows routing metrics are pending recovery from a previous session.", "Restore Now", Restore);
+        else if (!paused && managedTested.Length > 0 && managedTested.All(n => n.Quality!.Status == Health.Offline))
+            alertBanner.ShowAlert(AlertSeverity.Danger, "All eligible physical connections are currently offline.", "Diagnostics", () => ShowDiagnostics(Selected()?.Adapter.Id));
+        else if (snapshot is { Overlay: true, OverlayManaged: false })
+            alertBanner.ShowAlert(AlertSeverity.Warning, "An unmanaged VPN or overlay route has precedence. Switching is paused until resolved.", "Diagnostics", () => ShowDiagnostics(Selected()?.Adapter.Id));
+        else
+            alertBanner.Clear();
+
         var last = lastSwitch?.ToLocalTime().ToString("HH:mm:ss") ?? "—";
-        var check = paused ? "Paused" : cycle is { IsCompleted: false } ? "Checking" :
-            $"{Math.Max(0, (int)Math.Ceiling((next - DateTimeOffset.UtcNow).TotalSeconds))} s";
-        var value = $"Active connection   {name}     •     {ModeName(settings.Mode)}     •     " +
-                    $"{(paused ? "Paused" : quality?.Status.ToString() ?? "Unknown")}\n" +
-                    $"Score {quality?.State.Score?.ToString() ?? "—"}    Latency {Metric(quality?.Latency, "ms")}    " +
-                    $"Probe loss {Metric(quality?.Loss, "%")}    Jitter {Metric(quality?.Jitter, "ms")}    Speed {Metric(quality?.Mbps, "Mb/s")}\n" +
-                    $"Last switch {last}     •     Next check {check}";
-        if (summary.Text != value) summary.Text = value;
-        var message = paused ? "Monitoring paused." : armed ? "Switching enabled." : "Monitoring only. Enable switching to change routing.";
+        var check = paused ? "Paused" : cycle is { IsCompleted: false } ? "Probing…" :
+            $"Next check: {Math.Max(0, (int)Math.Ceiling((next - DateTimeOffset.UtcNow).TotalSeconds))} s";
+        var rightText = $"Last switch: {last}  •  {check}";
+        if (countdownLabel.Text != rightText) countdownLabel.Text = rightText;
+
+        var message = paused ? "Monitoring paused." : armed ? "Switching enabled." : "Monitoring only — click Enable Switching to manage routes.";
         var footer = $"{message}  {snapshot?.RouteStatus} {status}".Trim();
         if (notice.Text != footer) notice.Text = footer;
-        var trayLine = $"Active Connection: {name}";
+
+        var trayLine = $"Active Connection: {displayActiveName}";
         if (trayActive.Text != trayLine) trayActive.Text = trayLine;
         var key = paused || !rendered ? "Off" :
             quality?.Status is Health.Excellent or Health.Good ? "Healthy" :
             quality?.Status == Health.Offline || (snapshot?.Networks.Any(item => item.Quality?.Https == true) == false &&
                 snapshot.Networks.Any(item => item.Quality?.Status == Health.Offline)) ? "Offline" : "Degraded";
         if (!ReferenceEquals(tray.Icon, indicators[key])) tray.Icon = indicators[key];
-        var text = $"{(soak is null ? "NetSwitch" : "NetSwitch test")} • {key}";
-        if (tray.Text != text) tray.Text = text;
+
+        var latPart = quality?.Latency is { } ms ? $" ({ms:0} ms)" : "";
+        var rawTip = $"{(soak is null ? "NetSwitch" : "NetSwitch test")} • {key} • {name}{latPart}";
+        var safeTip = rawTip.Length > 63 ? rawTip[..62] + "…" : rawTip;
+        if (tray.Text != safeTip) tray.Text = safeTip;
+    }
+
+    private Color HealthColor(Health? statusValue, bool isPaused) =>
+        isPaused ? palette.TextSecondary : statusValue switch
+        {
+            Health.Excellent or Health.Good => palette.Success,
+            Health.Fair or Health.Recovering => palette.Warning,
+            Health.Poor or Health.Offline => palette.Danger,
+            _ => palette.Accent
+        };
+
+    private void UpdateControlsState()
+    {
+        armButton.Enabled = !armed && !busy;
+        armButton.Text = armed ? "✓ Switching Active" : "Enable Switching";
+        armButton.Variant = armed ? ButtonVariant.Success : ButtonVariant.Primary;
+
+        restoreButton.Enabled = !busy && (armed || routing.RecoveryPending);
+        restoreButton.Variant = routing.RecoveryPending && !armed ? ButtonVariant.Danger : ButtonVariant.Default;
+
+        toggle.Enabled = !busy;
+        toggle.Text = paused ? "Resume" : "Pause";
+        checkNowButton.Enabled = !busy && !paused;
+
+        var selected = Selected();
+        var hasSelection = selected is not null && !busy;
+        moveUpButton.Enabled = hasSelection && grid.SelectedRows.Count > 0 && grid.SelectedRows[0].Index > 0;
+        moveDownButton.Enabled = hasSelection && grid.SelectedRows.Count > 0 && grid.SelectedRows[0].Index < grid.RowCount - 1;
+        manualButton.Enabled = hasSelection && armed && !paused && selected!.Adapter.Eligible && !Excluded(selected.Adapter.Id);
+        testSpeedButton.Enabled = hasSelection && !paused && !speedTesting && selected!.Adapter.Eligible && (selected.Quality?.Https == true);
+        testSpeedButton.Text = speedTesting ? "Testing…" : "Test Speed";
+        renameButton.Enabled = hasSelection;
+        excludeButton.Enabled = hasSelection && !armed;
+        excludeButton.Text = selected is not null && Excluded(selected.Adapter.Id) ? "Include" : "Exclude";
+        speedButton.Enabled = hasSelection;
+        speedButton.Text = selected is not null && Options(selected.Adapter.Id).DisableSpeed ? "Enable Speed" : "Disable Speed";
+        inspectButton.Enabled = hasSelection;
+    }
+
+    private void PaintGridCell(object? sender, DataGridViewCellPaintingEventArgs e)
+    {
+        if (e.RowIndex < 0 || e.RowIndex >= grid.RowCount || grid.Rows[e.RowIndex].Tag is not Readout item) return;
+        var selected = (e.State & DataGridViewElementStates.Selected) != 0;
+        var hovered = !selected && e.RowIndex == grid.HoveredRowIndex;
+
+        void FillRowBg()
+        {
+            if (hovered)
+            {
+                using var b = new SolidBrush(palette.SurfaceHover);
+                e.Graphics!.FillRectangle(b, e.CellBounds);
+                using var border = new Pen(palette.Border);
+                e.Graphics.DrawLine(border, e.CellBounds.Left, e.CellBounds.Bottom - 1, e.CellBounds.Right, e.CellBounds.Bottom - 1);
+            }
+            else e.PaintBackground(e.ClipBounds, selected);
+        }
+
+        if (e.ColumnIndex == 0)
+        {
+            FillRowBg();
+            var iconDim = ThemePalette.Scale(this, 20);
+            var iconX = e.CellBounds.X + ThemePalette.Scale(this, 10);
+            var iconRect = new Rectangle(iconX, e.CellBounds.Y + (e.CellBounds.Height - iconDim) / 2, iconDim, iconDim);
+            var iconColor = item.Adapter.Id == snapshot?.Active ? palette.Accent :
+                item.Adapter.Up ? palette.TextSecondary : palette.TextMuted;
+            UiDraw.DrawAdapterGlyph(e.Graphics!, iconRect, item.Adapter.Kind, iconColor);
+
+            var textX = iconRect.Right + ThemePalette.Scale(this, 10);
+            var textW = Math.Max(20, e.CellBounds.Right - textX - 6);
+            var topH = Math.Max(16, (int)(e.CellBounds.Height * 0.52));
+            var botH = Math.Max(14, e.CellBounds.Height - topH - 4);
+            var nameRect = new Rectangle(textX, e.CellBounds.Y + 3, textW, topH);
+            var subRect = new Rectangle(textX, e.CellBounds.Y + topH, textW, botH);
+            TextRenderer.DrawText(e.Graphics!, DisplayName(item.Adapter), gridBoldFont, nameRect, palette.TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            var ipv4 = item.Adapter.Addresses.FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork)?.ToString();
+            var subtitle = ipv4 is null ? item.Adapter.Name : $"{item.Adapter.Name}  •  {ipv4}";
+            TextRenderer.DrawText(e.Graphics!, subtitle, gridSubFont, subRect, palette.TextSecondary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.ColumnIndex == 2)
+        {
+            FillRowBg();
+            var label = e.FormattedValue?.ToString() ?? "Unknown";
+            var (fill, fg) = label switch
+            {
+                "Excellent" or "Good" => (palette.SuccessSoft, palette.Success),
+                "Fair" or "Recovering" => (palette.WarningSoft, palette.Warning),
+                "Poor" or "Offline" => (palette.DangerSoft, palette.Danger),
+                "Checking" => (palette.AccentSoft, palette.Accent),
+                _ => (palette.SurfaceAlt, palette.TextSecondary)
+            };
+            UiDraw.DrawBadge(e.Graphics!, e.CellBounds, label, badgeFont, fill, fg);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.ColumnIndex == 3)
+        {
+            FillRowBg();
+            UiDraw.DrawScoreBar(e.Graphics!, e.CellBounds, paused ? null : item.Quality?.State.Score, gridBoldFont, palette);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.ColumnIndex == 9)
+        {
+            FillRowBg();
+            var label = e.FormattedValue?.ToString() ?? "Standby";
+            var (fill, fg) = label switch
+            {
+                "Active" => (palette.Accent, Color.White),
+                "Preferred" => (palette.AccentSoft, palette.Accent),
+                "Offline" => (palette.DangerSoft, palette.Danger),
+                _ => (palette.SurfaceAlt, palette.TextSecondary)
+            };
+            UiDraw.DrawBadge(e.Graphics!, e.CellBounds, label, badgeFont, fill, fg);
+            e.Handled = true;
+            return;
+        }
+
+        if (hovered)
+        {
+            FillRowBg();
+            e.PaintContent(e.ClipBounds);
+            e.Handled = true;
+        }
     }
 
     private static string Metric(double? value, string unit) => value.HasValue ? $"{value:0.#} {unit}" : "—";
+    private static string ShortBool(bool? value) => value == true ? "OK" : value == false ? "Fail" : "—";
     private static string ModeName(Mode mode) => mode == Mode.SmartAuto ? "Smart Auto" : mode.ToString();
     private string DisplayName(Adapter adapter) => Options(adapter.Id).Alias is { Length: > 0 } alias
         ? alias : adapter.NetworkName ?? adapter.Name;
@@ -359,7 +947,7 @@ internal sealed class Dashboard : Form
         var changed = settings.Mode != mode;
         if (changed && mode == Mode.Manual) settings.ManualAdapterId = snapshot?.Active;
         settings.Mode = mode;
-        if (modes.SelectedIndex != (int)mode) modes.SelectedIndex = (int)mode;
+        if (modeBar.SelectedIndex != (int)mode) modeBar.SelectedIndex = (int)mode;
         foreach (var item in trayModes) item.Value.Checked = item.Key == mode;
         if (save && changed) Save();
     }
@@ -383,7 +971,7 @@ internal sealed class Dashboard : Form
     private void Rename()
     {
         if (Selected() is not { } item) return;
-        var alias = TextDialog("Display Name", DisplayName(item.Adapter), false);
+        var alias = PromptText("Rename Connection", DisplayName(item.Adapter));
         if (alias is not null) ChangeAdapter(options => options with { Alias = alias.Trim() });
     }
 
@@ -395,7 +983,7 @@ internal sealed class Dashboard : Form
         var updated = change(previous);
         if (armed && previous.Excluded != updated.Excluded)
         {
-            status = "Restore Windows Defaults before changing managed membership.";
+            status = "Restore Defaults before changing managed adapter membership.";
             return;
         }
         settings.Adapters[id] = updated;
@@ -405,55 +993,157 @@ internal sealed class Dashboard : Form
 
     private async void Manual()
     {
-        if (busy || Selected() is not { } item) return;
-        if (!armed) { status = "Enable switching before selecting a manual connection."; return; }
-        if (paused) { status = "Resume monitoring to verify the manual connection."; return; }
-        SetMode(Mode.Manual);
-        settings.ManualAdapterId = item.Adapter.Id;
-        Save();
-        manualSwitch = SwitchTo(item.Adapter.Id);
-        await manualSwitch;
+        try
+        {
+            if (busy || Selected() is not { } item) return;
+            if (!armed) { status = "Enable switching before selecting a manual connection."; return; }
+            if (paused) { status = "Resume monitoring to verify the manual connection."; return; }
+            var previousMode = settings.Mode;
+            var previousManual = settings.ManualAdapterId;
+            manualSwitch = SwitchTo(item.Adapter.Id, "Manual switch");
+            var switched = await manualSwitch;
+            if (switched)
+            {
+                settings.ManualAdapterId = item.Adapter.Id;
+                SetMode(Mode.Manual, save: false);
+                Save();
+                next = DateTimeOffset.UtcNow.AddSeconds(Math.Max(settings.IntervalSeconds, 8));
+            }
+            else
+            {
+                settings.Mode = previousMode;
+                settings.ManualAdapterId = previousManual;
+            }
+        }
+        catch (Exception error) { status = error.Message; }
     }
 
-    private void ShowDetails()
+    private async void RunSpeedNow()
     {
-        if (Selected() is not { } item) return;
-        var adapter = item.Adapter;
-        var quality = item.Quality;
-        var routes = string.Join("\n", adapter.Routes.Select(route =>
-            $"IPv{(route.Key.Family == 2 ? 4 : 6)}  gateway {route.Key.Gateway}   interface metric {route.InterfaceMetric}   route metric {route.Metric}"));
-        MessageBox.Show(this, $"{DisplayName(adapter)}  •  {adapter.Kind}\nAdapter  {adapter.Name}  /  {adapter.Id}\n" +
-            $"Link  {(adapter.Up ? "Connected" : "Disconnected")}\nAddresses  {string.Join(", ", adapter.Addresses.Select(ip => ip.ToString()))}\n" +
-            $"{routes}\nDirect DNS  {Yes(quality?.Dns)}   Direct HTTPS  {Yes(quality?.Https)}\n" +
-            $"HTTPS by family  IPv4 {Yes(quality?.IPv4)}  /  IPv6 {Yes(quality?.IPv6)}\n" +
-            $"Speed test  {(settings.SpeedEnabled && !Options(adapter.Id).DisableSpeed ? "Enabled" : "Disabled")}",
-            "Network Details");
+        try
+        {
+            if (busy || paused || speedTesting || Selected() is not { } item) return;
+            if (item.Quality is not { Https: true } q) { status = "Wait for a healthy HTTPS check before testing speed."; return; }
+            speedTesting = true;
+            var name = DisplayName(item.Adapter);
+            status = $"Running speed test on {name}…";
+            UpdateControlsState();
+            DrawSummary();
+            var mbps = await Task.Run(() => monitor.RunSpeedCheckNow(item.Adapter, settings.DeepCopy(), q.IPv4, q.IPv6, CancellationToken.None));
+            status = mbps.HasValue ? $"Speed test on {name}: {mbps.Value:0.#} Mb/s." : $"Speed test on {name} did not complete.";
+            if (!exiting && !IsDisposed) CheckNow();
+        }
+        catch (Exception error) { status = $"Speed test failed: {error.Message}"; }
+        finally
+        {
+            speedTesting = false;
+            if (!IsDisposed) { UpdateControlsState(); DrawSummary(); }
+        }
     }
 
-    private static string Yes(bool? value) => value == true ? "Reachable" : value == false ? "Unreachable" : "Unknown";
+    private async void CheckNow()
+    {
+        try
+        {
+            if (busy || paused || cycle is { IsCompleted: false }) return;
+            next = DateTimeOffset.UtcNow;
+            cycle = RunCycle();
+            await cycle;
+        }
+        catch (Exception error) { status = error.Message; }
+    }
+
+    private void ShowDiagnostics(string? selectedAdapterId)
+    {
+        try
+        {
+            using var dialog = new DiagnosticsDialog(
+                settings.DeepCopy(),
+                snapshot,
+                selectedAdapterId,
+                events.ToArray(),
+                DisplayName,
+                async () =>
+                {
+                    var fresh = await Task.Run(() => monitor.Read(settings.DeepCopy(), paused: false, CancellationToken.None));
+                    snapshot = fresh;
+                    if (!exiting && !IsDisposed) Render();
+                    return fresh;
+                },
+                () => windows.Read(),
+                () => routing.RecoveryPending,
+                IsDark(),
+                soak is null ? ApplySuggestedSettings : null);
+            dialog.ShowDialog(this);
+        }
+        catch (Exception error) { status = $"Diagnostics error: {error.Message}"; }
+    }
+
+    private async void ApplySuggestedSettings(Settings updated)
+    {
+        try
+        {
+            if (busy) return;
+            JsonFile.Write(Preferences.Config, updated);
+            settings = updated;
+            await ResetMonitoring();
+            status = "Applied recommended diagnostic tuning.";
+        }
+        catch (Exception error) { status = $"Could not save tuning: {error.Message}"; }
+    }
+
+    private void ShowHistory()
+    {
+        try
+        {
+            using var dialog = new HistoryDialog(events, soak is null ? ClearHistory : null, IsDark());
+            dialog.ShowDialog(this);
+        }
+        catch (Exception error) { status = $"History error: {error.Message}"; }
+    }
+
+    private void ClearHistory()
+    {
+        events.Clear();
+        lastSwitch = null;
+        try { JsonFile.Write(Preferences.History, events); }
+        catch (Exception error) { status = $"Could not clear history. {error.Message}"; }
+    }
 
     private async void TogglePause()
     {
-        if (busy) return;
-        paused = !paused;
-        toggle.Text = paused ? "Start Monitoring" : "Pause Monitoring";
-        trayToggle.Text = paused ? "Resume" : "Pause";
-        await ResetMonitoring();
+        try
+        {
+            if (busy) return;
+            paused = !paused;
+            trayToggle.Text = paused ? "Resume" : "Pause";
+            UpdateControlsState();
+            await ResetMonitoring();
+        }
+        catch (Exception error) { status = error.Message; }
     }
 
     private async Task ResetMonitoring()
     {
         busy = true;
+        UpdateControlsState();
         try
         {
             activeCycle?.Cancel();
-            if (cycle is not null) await cycle;
+            if (cycle is not null)
+            {
+                try { await cycle; } catch { }
+            }
             monitor.Dispose();
             monitor = new(windows);
             next = DateTimeOffset.UtcNow;
             if (paused) Render();
         }
-        finally { busy = false; }
+        finally
+        {
+            busy = false;
+            UpdateControlsState();
+        }
     }
 
     private void EnableSwitching()
@@ -462,8 +1152,10 @@ internal sealed class Dashboard : Form
         if (!Program.Elevated) { Elevate("--arm"); return; }
         if (routing.RecoveryPending && !TryRestore()) return;
         armed = true;
-        armButton.Enabled = false;
         status = "";
+        RebuildTraySwitchMenu();
+        UpdateControlsState();
+        DrawSummary();
     }
 
     private void Restore()
@@ -476,7 +1168,6 @@ internal sealed class Dashboard : Form
     private bool TryRestore()
     {
         armed = false;
-        armButton.Enabled = true;
         try
         {
             routing.Restore();
@@ -487,6 +1178,12 @@ internal sealed class Dashboard : Form
         {
             status = $"Recovery still pending. {error.Message}";
             return false;
+        }
+        finally
+        {
+            RebuildTraySwitchMenu();
+            UpdateControlsState();
+            DrawSummary();
         }
     }
 
@@ -518,44 +1215,41 @@ internal sealed class Dashboard : Form
             status = "Settings saved.";
             if (dialog.StartWithWindows != startup) Preferences.Startup = dialog.StartWithWindows;
         }
-        catch (Exception error) { MessageBox.Show(this, error.Message, "Settings"); }
+        catch (Exception error) { MessageBox.Show(this, error.Message, "Settings", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
-    private string? TextDialog(string title, string original, bool multiline, bool readOnly = false)
+    private string? PromptText(string title, string original)
     {
         using var dialog = new Form
         {
-            Text = title, ClientSize = multiline ? new(690, 540) : new(430, 100), MinimizeBox = false,
-            MaximizeBox = false, StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false, Font = Font
+            Text = title, MinimizeBox = false, MaximizeBox = false,
+            FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            ShowInTaskbar = false, Font = Font, BackColor = palette.Canvas, ForeColor = palette.TextPrimary
         };
-        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(12), RowCount = 2, ColumnCount = 1 };
+        ThemePalette.FitToScreen(dialog, 420, 128, 360, 120);
+        dialog.HandleCreated += (_, _) => ThemePalette.ApplyTitleBar(dialog, palette.Dark);
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(14), RowCount = 2, ColumnCount = 1 };
         panel.RowStyles.Add(new(SizeType.Percent, 100));
-        panel.RowStyles.Add(new(SizeType.Absolute, 38));
+        panel.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(dialog, 42)));
         var input = new TextBox
         {
-            Dock = DockStyle.Fill, Multiline = multiline, Text = original.Replace("\n", "\r\n").Replace("\r\r\n", "\r\n"),
-            ScrollBars = multiline ? ScrollBars.Both : ScrollBars.None, WordWrap = !multiline, ReadOnly = readOnly,
-            MaxLength = multiline ? 200000 : 100
+            Dock = DockStyle.Top, Text = original, MaxLength = 100,
+            BackColor = palette.SurfaceAlt, ForeColor = palette.TextPrimary, BorderStyle = BorderStyle.FixedSingle
         };
-        var commands = Bar();
-        var ok = new Button { Text = readOnly ? "Close" : "Save", DialogResult = DialogResult.OK, AutoSize = true };
-        commands.Controls.Add(ok);
-        if (!readOnly)
-        {
-            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
-            commands.Controls.Add(cancel);
-            dialog.CancelButton = cancel;
-        }
+        var commands = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new(0, 6, 0, 0) };
+        var cancel = new RoundedButton { Text = "Cancel", DialogResult = DialogResult.Cancel };
+        cancel.ApplyTheme(palette);
+        cancel.Margin = new(8, 0, 0, 0);
+        var ok = new RoundedButton { Text = "Save", DialogResult = DialogResult.OK, Variant = ButtonVariant.Primary };
+        ok.ApplyTheme(palette);
+        commands.Controls.AddRange([cancel, ok]);
         panel.Controls.Add(input);
         panel.Controls.Add(commands);
         dialog.Controls.Add(panel);
         dialog.AcceptButton = ok;
+        dialog.CancelButton = cancel;
         return dialog.ShowDialog(this) == DialogResult.OK ? input.Text : null;
     }
-
-    private void ShowHistory() => TextDialog("Switch History", events.Count == 0 ? "No switches recorded." :
-        string.Join("\n", events.AsEnumerable().Reverse().Select(item => $"{item.At.ToLocalTime():g}   {item.Connection}   {item.Outcome}")),
-        true, readOnly: true);
 
     private void Log(string name, string outcome)
     {
@@ -574,28 +1268,49 @@ internal sealed class Dashboard : Form
 
     private void Theme()
     {
-        var dark = IsDark();
-        BackColor = dark ? Color.FromArgb(24, 28, 36) : Color.FromArgb(242, 245, 249);
-        ForeColor = dark ? Color.FromArgb(237, 241, 247) : Color.FromArgb(27, 38, 55);
-        var panel = dark ? Color.FromArgb(32, 38, 49) : Color.White;
-        grid.BackgroundColor = panel;
-        grid.GridColor = dark ? Color.FromArgb(62, 70, 88) : Color.FromArgb(226, 232, 241);
-        grid.DefaultCellStyle.BackColor = panel;
-        grid.DefaultCellStyle.ForeColor = ForeColor;
-        grid.DefaultCellStyle.SelectionBackColor = dark ? Color.FromArgb(43, 69, 108) : Color.FromArgb(219, 234, 254);
-        grid.DefaultCellStyle.SelectionForeColor = ForeColor;
-        grid.ColumnHeadersDefaultCellStyle.BackColor = dark ? Color.FromArgb(39, 49, 65) : Color.FromArgb(230, 238, 250);
-        grid.ColumnHeadersDefaultCellStyle.ForeColor = ForeColor;
-        heading.ForeColor = dark ? Color.FromArgb(142, 194, 255) : Color.FromArgb(31, 90, 162);
-        foreach (var button in Descendants(this).OfType<Button>())
-        {
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderColor = grid.GridColor;
-            button.BackColor = panel;
-            button.ForeColor = ForeColor;
-        }
-        modes.BackColor = panel;
-        modes.ForeColor = ForeColor;
+        currentDark = IsDark();
+        palette = ThemePalette.For(currentDark);
+        ThemePalette.ApplyTitleBar(this, currentDark);
+
+        BackColor = palette.Canvas;
+        ForeColor = palette.TextPrimary;
+        heading.ForeColor = palette.TextPrimary;
+        versionTag.ForeColor = palette.TextSecondary;
+        notice.ForeColor = palette.TextSecondary;
+        countdownLabel.ForeColor = palette.TextSecondary;
+
+        brandBadge.ApplyTheme(palette);
+        modeBar.ApplyTheme(palette);
+        alertBanner.ApplyTheme(palette);
+        activeCard.ApplyTheme(palette);
+        scoreCard.ApplyTheme(palette);
+        latencyCard.ApplyTheme(palette);
+        throughputCard.ApplyTheme(palette);
+        sparkline.ApplyTheme(palette);
+        gridCard.ApplyTheme(palette);
+        footerCard.ApplyTheme(palette);
+
+        grid.BackgroundColor = palette.Surface;
+        grid.GridColor = palette.Border;
+        grid.EmptyForeColor = palette.TextMuted;
+        grid.DefaultCellStyle.BackColor = palette.Surface;
+        grid.DefaultCellStyle.ForeColor = palette.TextPrimary;
+        grid.DefaultCellStyle.SelectionBackColor = palette.SelectionBack;
+        grid.DefaultCellStyle.SelectionForeColor = palette.TextPrimary;
+        grid.ColumnHeadersDefaultCellStyle.BackColor = palette.GridHeaderBack;
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = palette.TextSecondary;
+        grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = palette.GridHeaderBack;
+        grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = palette.TextSecondary;
+        grid.ColumnHeadersDefaultCellStyle.Font = gridHeaderFont;
+
+        foreach (var button in Descendants(this).OfType<RoundedButton>())
+            button.ApplyTheme(palette);
+
+        if (tray.ContextMenuStrip is not null) ThemePalette.StyleMenu(tray.ContextMenuStrip, palette);
+        ThemePalette.StyleMenu(gridMenu, palette);
+
+        DrawSummary();
+        Invalidate(true);
     }
 
     private bool IsDark() => settings.Theme == "Dark" || settings.Theme == "Follow System" && Preferences.DarkSystem;
@@ -604,7 +1319,8 @@ internal sealed class Dashboard : Form
     {
         base.WndProc(ref message);
         const int WmSettingChange = 0x001A;
-        if (message.Msg == WmSettingChange && settings?.Theme == "Follow System") Theme();
+        if (message.Msg == WmSettingChange && settings?.Theme == "Follow System" && IsDark() != currentDark)
+            Theme();
     }
 
     private static IEnumerable<Control> Descendants(Control root) =>
@@ -631,6 +1347,7 @@ internal sealed class Dashboard : Form
     {
         Show();
         WindowState = FormWindowState.Normal;
+        Bounds = ThemePalette.ClampToScreen(Bounds);
         Activate();
     }
 
@@ -638,14 +1355,26 @@ internal sealed class Dashboard : Form
     {
         if (exiting) return;
         exiting = true;
-        activeCycle?.Cancel();
-        if (cycle is not null) await cycle;
-        if (manualSwitch is not null) await manualSwitch;
-        if (soak is null && Program.Elevated && routing.RecoveryPending && !TryRestore())
+        try
         {
-            MessageBox.Show(this, status, "NetSwitch Recovery", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            activeCycle?.Cancel();
+            if (cycle is not null)
+            {
+                try { await cycle; } catch { }
+            }
+            if (manualSwitch is not null)
+            {
+                try { await manualSwitch; } catch { }
+            }
+            if (soak is null && Program.Elevated && routing.RecoveryPending && !TryRestore())
+            {
+                MessageBox.Show(this, status, "NetSwitch Recovery", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
-        Close();
+        finally
+        {
+            if (!IsDisposed) Close();
+        }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -658,12 +1387,30 @@ internal sealed class Dashboard : Form
         }
         if (e.CloseReason == CloseReason.WindowsShutDown && !busy && Program.Elevated && routing.RecoveryPending)
             TryRestore();
+        if (soak is null && WindowState != FormWindowState.Minimized)
+        {
+            try
+            {
+                var size = WindowState == FormWindowState.Normal ? ClientSize : RestoreBounds.Size;
+                JsonFile.Write(Preferences.UiState, new UiStateData(size.Width, size.Height, WindowState == FormWindowState.Maximized));
+            }
+            catch { }
+        }
         clock.Dispose();
         monitor.Dispose();
+        tips.Dispose();
         tray.Visible = false;
         tray.ContextMenuStrip?.Dispose();
         tray.Dispose();
+        gridMenu.Dispose();
         foreach (var icon in indicators.Values) icon.Dispose();
+        appIcon?.Dispose();
+        titleFont.Dispose();
+        versionFont.Dispose();
+        gridHeaderFont.Dispose();
+        gridBoldFont.Dispose();
+        gridSubFont.Dispose();
+        badgeFont.Dispose();
         base.OnFormClosing(e);
     }
 }

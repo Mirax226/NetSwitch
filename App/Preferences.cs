@@ -5,6 +5,8 @@ using NetSwitch.Core;
 
 namespace NetSwitch;
 
+internal sealed record UiStateData(int Width, int Height, bool Maximized);
+
 internal static class Preferences
 {
     internal static string Folder { get; } =
@@ -12,6 +14,26 @@ internal static class Preferences
     internal static string Config => Path.Combine(Folder, "settings.json");
     internal static string Journal => Path.Combine(Folder, "routing-recovery.json");
     internal static string History => Path.Combine(Folder, "history.json");
+    internal static string UiState => Path.Combine(Folder, "ui-state.json");
+
+    internal static Settings ExportPortable(Settings source) => Validate(source.DeepCopy()) with
+    {
+        ManualAdapterId = null,
+        Priority = [],
+        Adapters = []
+    };
+
+    internal static Settings MergeImported(Settings current, Settings imported)
+    {
+        var valid = Validate(imported.DeepCopy());
+        return valid with
+        {
+            Mode = current.Mode,
+            ManualAdapterId = current.ManualAdapterId,
+            Priority = [.. current.Priority],
+            Adapters = current.Adapters.ToDictionary(pair => pair.Key, pair => pair.Value with { })
+        };
+    }
 
     internal static Settings Validate(Settings settings)
     {

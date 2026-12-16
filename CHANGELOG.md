@@ -1,0 +1,35 @@
+# Changelog
+
+## v1.2.0 — 2026-12-17
+
+### UI & Multi-Device Polish
+- Redesigned **Settings** into 3 human-friendly tabs (*General & Presets*, *Monitoring & Failover*, *Test Destinations*) with one-click tuning profiles (*Balanced*, *Fast Failover*, *Ultra-Stable*, *Low Data*), Windows 11 toggle switches, visual target table editor, and portable **Export / Import** for multi-device use.
+- Added full DPI scaling (100%–175%) and screen `WorkingArea` clamping across all dialogs and the main Dashboard, plus persistent window size/maximized state.
+- Added responsive layout switching (2-row KPI strip and wrapping adapter toolbar on narrow/laptop screens `< 980px`).
+- Replaced Win32 tab/dropdown controls with custom `FluentTabControl`, `SegmentedBar`, `BrandBadge`, `ToggleSwitch`, and contextual `AlertBanner` for crisp Dark and Light rendering with zero white Win32 borders.
+
+### Practical Features
+- Added on-demand **Test Speed** button and right-click menu action per adapter.
+- Added **Switch To** quick-switch submenu in the notification-area tray menu and safe 63-character truncated status tooltips.
+- Added configurable **Desktop Switch Notifications** (`NotifyOnSwitch`) showing target connection and failover reason.
+- Added one-click **Apply Recommended Fixes** in Diagnostics (`DiagnosticsAnalyzer.SuggestTuning`) and healthy-streak visibility.
+- Added keyboard shortcuts: `F5`, `Ctrl+D`, `Ctrl+H`, `Ctrl+,`, `Alt+Up`, `Alt+Down`.
+- Added `Build-Release.ps1` one-command test, publish, portable staging, ZIP, SHA-256, and `--diagnose` smoke pipeline.
+
+## v1.1.0 — 2026-12-16
+
+### Bug Fixes & Reliability
+- Fixed post-switch rapid flapping by adding an 8-second post-switch settle window, proper post-completion cycle spacing, staggered/serialized speed tests, and raising default `TimeoutMs` from `2200 ms` to `3500 ms`.
+- Fixed truthful HTTPS-based probe loss & RTT reporting (TCP-connected / TLS-failed probes no longer report `0%` loss; HTTP `5xx` is treated as failure).
+- Skipped non-routable link-local-only (`fe80::`) IPv6 probes to eliminate recurring `WSAEACCES` socket errors.
+- Fixed `Probes.Speed` to measure payload transfer time after response headers arrive instead of including TCP/TLS handshake latency.
+- Fixed `Dashboard.SwitchTo` rollback check to inspect both `Pending` and `PendingInterfaces`, guarded all `async void` handlers, hardened `WindowsNetwork.Read()` against hot-unplug `ERROR_NOT_FOUND` and duplicate route keys, and expanded virtual/VPN adapter exclusions.
+
+### Diagnostics & Modern Dashboard
+- Added `Core/Diagnostics.cs` (`DiagnosticsAnalyzer`) and `App/DiagnosticsDialog.cs`, enriched `--diagnose` JSON with `Findings` and `AutomaticMetric`.
+- Added `SwitchPolicy.ChooseWithReason` and themed `HistoryDialog` with color-coded outcomes.
+- Upgraded `Dashboard` with Windows 11 dark title bars (`DwmSetWindowAttribute`), KPI hero cards, live latency sparkline, vector adapter icons, custom-painted health pills & score bars, and flicker-free in-place grid updates.
+
+## v1.0.0 — 2026-12-16
+
+- Initial Stable release with proxy-aware `InterfaceMetric` + `RouteMetric` switching, FlClash/TUN compatibility, journaled rollback/recovery, and standalone `Restore-Network.ps1` / `Restore-Network.cmd`.

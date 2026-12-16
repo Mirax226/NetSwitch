@@ -105,7 +105,7 @@ public sealed class RouteTransaction(IRouteStore store, string path)
                 store.Replace(change);
 
             var currentRoutes = store.Read();
-            var currentMap = currentRoutes.ToDictionary(row => row.Key, row => row.Metric);
+            var currentMap = ToRouteMap(currentRoutes);
             if (changes.Any(change => !currentMap.TryGetValue(change.Key, out var metric) || metric != change.After))
                 throw new InvalidOperationException("Windows did not confirm the updated route metric.");
             if (interfaceChanges.Any(change => !ConfirmInterface(currentRoutes, change.Key, change.After)))
@@ -174,7 +174,7 @@ public sealed class RouteTransaction(IRouteStore store, string path)
         var routeList = changes.ToArray();
         var ifaceList = interfaceChanges.ToArray();
         var currentRoutes = store.Read();
-        var currentMap = currentRoutes.ToDictionary(row => row.Key, row => row.Metric);
+        var currentMap = ToRouteMap(currentRoutes);
         var unresolved = 0;
 
         foreach (var change in routeList)
@@ -196,7 +196,7 @@ public sealed class RouteTransaction(IRouteStore store, string path)
         }
 
         var restoredRoutes = store.Read();
-        var restoredMap = restoredRoutes.ToDictionary(row => row.Key, row => row.Metric);
+        var restoredMap = ToRouteMap(restoredRoutes);
         if (unresolved != 0 ||
             routeList.Any(change => !restoredMap.TryGetValue(change.Key, out var metric) || metric != change.Before) ||
             ifaceList.Any(change => !ConfirmInterface(restoredRoutes, change.Key, change.Before)))
@@ -221,6 +221,17 @@ public sealed class RouteTransaction(IRouteStore store, string path)
 
     private static bool MatchesInterface(InterfaceMetricState actual, InterfaceMetricState expected) =>
         expected.Automatic ? actual.Automatic : !actual.Automatic && actual.Metric == expected.Metric;
+
+    private static Dictionary<RouteKey, uint> ToRouteMap(IReadOnlyList<DefaultRoute> routes)
+    {
+        var map = new Dictionary<RouteKey, uint>(routes.Count);
+        foreach (var route in routes)
+        {
+            if (!map.TryGetValue(route.Key, out var existing) || route.Metric < existing)
+                map[route.Key] = route.Metric;
+        }
+        return map;
+    }
 
     private static ulong Effective(DefaultRoute route) => (ulong)route.Metric + route.InterfaceMetric;
 }

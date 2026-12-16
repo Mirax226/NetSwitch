@@ -29,7 +29,9 @@ internal static class Program
             ("Windows bound HTTPS validates TLS with a SOCKS5 proxy configured", () => Https("socks5")),
             ("Local and non-routable HTTPS targets cannot be classified as Internet", InternetTargets),
             ("Windows dashboard, tray menu and dark/light themes initialize", Dashboard),
-            ("Windows settings dialog validates and stages changes", SettingsDialog)
+            ("Windows settings dialog validates and stages changes", SettingsDialog),
+            ("Windows diagnostics and history dialogs initialize in dark and light themes", Dialogs),
+            ("Portable settings export strips device mappings and import preserves local adapters", PortableConfig)
         };
         var errors = 0;
         var blocked = 0;
@@ -236,21 +238,191 @@ internal static class Program
             "The dashboard did not apply both appearance modes.");
         var table = Descendants(form).OfType<DataGridView>().Single();
         Require(table.Columns.Contains("Probe loss") && table.Columns.Contains("Route"), "Required dashboard columns are missing.");
+
+        var captureDir = Environment.GetEnvironmentVariable("NETSWITCH_CAPTURE_DIR");
+        if (!string.IsNullOrWhiteSpace(captureDir))
+            CaptureDashboardScreenshots(form, type, settings, theme, captureDir);
+
         tray.ContextMenuStrip.Items[^1].PerformClick();
         Require(form.IsDisposed, "Exit did not close the dashboard.");
     }
 
+    private static void CaptureDashboardScreenshots(Form form, Type dashType, Settings settings, MethodInfo theme, string captureDir)
+    {
+        Directory.CreateDirectory(captureDir);
+        var adapterType = Type("Adapter");
+        var readoutType = Type("Readout");
+        var snapshotType = Type("MonitorSnapshot");
+
+        object MakeAdapter(string id, string name, string netName, string kind, uint idx, bool up, string ip, string gw, uint ifMetric) =>
+            Activator.CreateInstance(adapterType, id, name, netName, kind, idx, up, true,
+                new[] { IPAddress.Parse(ip) }, new[] { IPAddress.Parse("1.1.1.1") },
+                up ? new[] { new DefaultRoute(new(id, 2, gw), 1, ifMetric, false) } : Array.Empty<DefaultRoute>())!;
+
+        var a1 = MakeAdapter("11111111-1111-1111-1111-111111111111", "Ethernet", "Office Fiber", "Ethernet", 13, true, "192.168.1.100", "192.168.1.1", 5);
+        var a2 = MakeAdapter("22222222-2222-2222-2222-222222222222", "Wi-Fi", "Mirax 5G", "Wi-Fi", 11, true, "192.168.0.3", "192.168.0.1", 55);
+        var a3 = MakeAdapter("33333333-3333-3333-3333-333333333333", "Ethernet 3", "USB Hotspot", "USB tethering", 10, true, "10.204.10.2", "10.204.10.1", 55);
+        var a4 = MakeAdapter("44444444-4444-4444-4444-444444444444", "Ethernet 2", "Backup LTE", "Mobile broadband", 8, false, "10.0.0.2", "10.0.0.1", 75);
+
+        var q1 = new Quality(new("11111111-1111-1111-1111-111111111111", 94, 12, 0, 0, 6), Health.Excellent, 28.4, 0, 2.1, 46.8, true, true, true, false);
+        var q2 = new Quality(new("22222222-2222-2222-2222-222222222222", 79, 8, 0, 0, 6), Health.Good, 74.2, 0, 8.4, 18.5, true, true, true, false);
+        var q3 = new Quality(new("33333333-3333-3333-3333-333333333333", 52, 0, 0, 2, 6), Health.Poor, 435.0, 33.3, 48.2, 1.2, false, true, true, false);
+        var q4 = new Quality(new("44444444-4444-4444-4444-444444444444", null, 0, 3, 0, 0), Health.Offline, null, 100, null, null, false, false, false, false);
+
+        double?[] hist1 = [34, 31, 29, 32, 27, 26, 30, 28, 25, 29, 27, 28, 31, 26, 28];
+        var readouts = Array.CreateInstance(readoutType, 4);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a1, q1, Array.Empty<ProbeEndpointSnapshot>(), hist1), 0);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a2, q2, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 70, 75, 74 }), 1);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a3, q3, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 410, 440, 435 }), 2);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a4, q4, Array.Empty<ProbeEndpointSnapshot>(), Array.Empty<double?>()), 3);
+
+        var preferred = new Dictionary<int, uint[]> { [2] = [38] };
+        var snap = Activator.CreateInstance(snapshotType, readouts, "11111111-1111-1111-1111-111111111111",
+            "Proxy/TUN overlay active; managing physical egress priority.", preferred, true, true);
+        dashType.GetField("snapshot", Internal)!.SetValue(form, snap);
+        dashType.GetField("armed", Internal)!.SetValue(form, true);
+        var render = dashType.GetMethod("Render", Internal)!;
+
+        var clock = (System.Windows.Forms.Timer)dashType.GetField("clock", Internal)!.GetValue(form)!;
+        clock.Stop();
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new Point(-32000, -32000);
+        form.ShowInTaskbar = false;
+        form.Show();
+
+        // 1 & 2: Normal 1220x700 Dark & Light (Switching Active + Proxy/TUN)
+        form.ClientSize = new Size(1220, 700);
+        foreach (var mode in new[] { "Dark", "Light" })
+        {
+            settings.Theme = mode;
+            theme.Invoke(form, null);
+            render.Invoke(form, null);
+            SaveFormShot(form, Path.Combine(captureDir, $"dashboard-{mode.ToLowerInvariant()}-normal.png"));
+        }
+
+        // 3: Compact laptop size (860x580) Dark — verifies responsive 2-row KPI & wrapped toolbar
+        settings.Theme = "Dark";
+        theme.Invoke(form, null);
+        form.ClientSize = new Size(860, 580);
+        render.Invoke(form, null);
+        SaveFormShot(form, Path.Combine(captureDir, "dashboard-dark-compact.png"));
+
+        // 4: Alert Banner state (Monitoring Only + Unmanaged Overlay)
+        form.ClientSize = new Size(1160, 660);
+        dashType.GetField("armed", Internal)!.SetValue(form, false);
+        var alertSnap = Activator.CreateInstance(snapshotType, readouts, "11111111-1111-1111-1111-111111111111",
+            "VPN, tunnel, or unmanaged path has precedence for some test destinations.", preferred, true, false);
+        dashType.GetField("snapshot", Internal)!.SetValue(form, alertSnap);
+        render.Invoke(form, null);
+        SaveFormShot(form, Path.Combine(captureDir, "dashboard-dark-alert.png"));
+
+        form.Hide();
+    }
+
+    private static void SaveFormShot(Form form, string path)
+    {
+        form.PerformLayout();
+        Application.DoEvents();
+        using var bmp = new Bitmap(form.Width, form.Height);
+        form.DrawToBitmap(bmp, new Rectangle(0, 0, form.Width, form.Height));
+        bmp.Save(path);
+    }
+
+    private static void Dialogs()
+    {
+        var switchEventType = Type("SwitchEvent");
+        var listType = typeof(List<>).MakeGenericType(switchEventType);
+        var events = Activator.CreateInstance(listType)!;
+        listType.GetMethod("Add")!.Invoke(events, [Activator.CreateInstance(switchEventType, DateTimeOffset.UtcNow, "Ethernet", "Switched — Offline failover")]);
+
+        var captureDir = Environment.GetEnvironmentVariable("NETSWITCH_CAPTURE_DIR");
+
+        foreach (var dark in new[] { true, false })
+        {
+            using var history = (Form)Activator.CreateInstance(Type("HistoryDialog"), Internal, null, [events, null, dark], null)!;
+            _ = history.Handle;
+            Require(Descendants(history).OfType<DataGridView>().Single().RowCount == 1, "HistoryDialog did not populate rows.");
+
+            var adapterType = Type("Adapter");
+            var displayDelegateType = typeof(Func<,>).MakeGenericType(adapterType, typeof(string));
+            var displayMethod = typeof(Program).GetMethod(nameof(StubDisplayName), Internal)!.MakeGenericMethod(adapterType);
+            var displayDelegate = Delegate.CreateDelegate(displayDelegateType, displayMethod);
+            var snapshotType = Type("MonitorSnapshot");
+            var refreshDelegateType = typeof(Func<>).MakeGenericType(typeof(Task<>).MakeGenericType(snapshotType));
+            var refreshMethod = typeof(Program).GetMethod(nameof(StubRefresh), Internal)!.MakeGenericMethod(snapshotType);
+            var refreshDelegate = Delegate.CreateDelegate(refreshDelegateType, refreshMethod);
+            Func<IReadOnlyList<DefaultRoute>> readRoutes = () => [];
+            Func<bool> recovery = () => false;
+
+            using var diag = (Form)Activator.CreateInstance(Type("DiagnosticsDialog"), Internal, null,
+                [new Settings(), null, null, events, displayDelegate, refreshDelegate, readRoutes, recovery, dark, null], null)!;
+            _ = diag.Handle;
+            Require(Descendants(diag).OfType<TabControl>().Single().TabPages.Count == 2, "DiagnosticsDialog tabs are incomplete.");
+
+            if (dark && !string.IsNullOrWhiteSpace(captureDir))
+            {
+                Directory.CreateDirectory(captureDir);
+                diag.StartPosition = FormStartPosition.Manual;
+                diag.Location = new Point(-32000, -32000);
+                diag.Show();
+                SaveFormShot(diag, Path.Combine(captureDir, "diagnostics-dark.png"));
+                diag.Hide();
+            }
+        }
+    }
+
+    private static string StubDisplayName<T>(T _) => "Adapter";
+    private static Task<T> StubRefresh<T>() => Task.FromResult(default(T)!);
+
     private static void SettingsDialog()
     {
-        using var dialog = (Form)Activator.CreateInstance(Type("SettingsDialog"), Internal, null, [new Settings(), true, false], null)!;
-        var controls = Descendants(dialog).ToArray();
-        Require(controls.OfType<CheckBox>().Single().Checked, "The startup setting did not reflect the supplied state.");
-        Require(controls.OfType<TabControl>().Single().TabPages.Count == 2, "Settings tabs are incomplete.");
-        var choices = (Settings)controls.OfType<PropertyGrid>().Single().SelectedObject!;
-        choices.IntervalSeconds = 6;
-        Type("SettingsDialog").GetMethod("Save", Internal)!.Invoke(dialog, null);
-        var updated = (Settings?)Type("SettingsDialog").GetProperty("Value", Internal)!.GetValue(dialog);
-        Require(dialog.DialogResult == DialogResult.OK && updated?.IntervalSeconds == 6, "Settings did not validate and stage.");
+        var dialogType = Type("SettingsDialog");
+        var captureDir = Environment.GetEnvironmentVariable("NETSWITCH_CAPTURE_DIR");
+        foreach (var dark in new[] { true, false })
+        {
+            using var dialog = (Form)Activator.CreateInstance(dialogType, Internal, null, [new Settings(), true, dark], null)!;
+            var controls = Descendants(dialog).ToArray();
+            var startupChecked = (bool)dialogType.GetProperty("StartWithWindows", Internal)!.GetValue(dialog)!;
+            Require(startupChecked, "The startup setting did not reflect the supplied state.");
+            Require(controls.OfType<TabControl>().Single().TabPages.Count == 3, "Settings tabs are incomplete.");
+
+            if (!string.IsNullOrWhiteSpace(captureDir))
+            {
+                Directory.CreateDirectory(captureDir);
+                dialog.StartPosition = FormStartPosition.Manual;
+                dialog.Location = new Point(-32000, -32000);
+                dialog.Show();
+                SaveFormShot(dialog, Path.Combine(captureDir, dark ? "settings-dark.png" : "settings-light.png"));
+                dialog.Hide();
+            }
+
+            dialogType.GetMethod("ApplyPreset", Internal)!.Invoke(dialog, ["UltraStable"]);
+            dialogType.GetProperty("IntervalSecondsValue", Internal)!.SetValue(dialog, 6);
+            dialogType.GetMethod("Save", Internal)!.Invoke(dialog, null);
+            var updated = (Settings?)dialogType.GetProperty("Value", Internal)!.GetValue(dialog);
+            Require(dialog.DialogResult == DialogResult.OK && updated?.IntervalSeconds == 6 && updated.CooldownSeconds == 60,
+                "Settings did not validate and stage.");
+        }
+    }
+
+    private static void PortableConfig()
+    {
+        var prefs = Type("Preferences");
+        var local = new Settings { Mode = Mode.Priority, ManualAdapterId = "local-1", Priority = ["local-1", "local-2"], TimeoutMs = 2500 };
+        local.Adapters["local-1"] = new("Home Fiber", false, true);
+
+        var exported = (Settings)prefs.GetMethod("ExportPortable", Internal)!.Invoke(null, [local with { TimeoutMs = 4200, CooldownSeconds = 50 }])!;
+        Require(exported.ManualAdapterId is null && exported.Priority.Count == 0 && exported.Adapters.Count == 0,
+            "ExportPortable did not strip device-specific adapter mappings.");
+        Require(exported.TimeoutMs == 4200 && exported.CooldownSeconds == 50,
+            "ExportPortable did not preserve portable monitoring settings.");
+
+        var merged = (Settings)prefs.GetMethod("MergeImported", Internal)!.Invoke(null, [local, exported])!;
+        Require(merged.TimeoutMs == 4200 && merged.CooldownSeconds == 50,
+            "MergeImported did not apply imported portable settings.");
+        Require(merged.Mode == Mode.Priority && merged.ManualAdapterId == "local-1" &&
+            merged.Priority.SequenceEqual(local.Priority) && merged.Adapters["local-1"].Alias == "Home Fiber",
+            "MergeImported did not preserve local device adapter mappings.");
     }
 
     private static Type Type(string name) => App.GetType($"NetSwitch.{name}", throwOnError: true)!;
