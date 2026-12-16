@@ -1,76 +1,97 @@
-# NetSwitch 1.0.0 test report
+# NETSWITCH-002 — NetSwitch 1.0.0-rc.2 acceptance
 
-**Date** — 2026-12-16
+**Release verdict** — RC retained. Stable 1.0 requires live switching, egress verification and restoration in a separate Windows routing environment with independent recovery.
 
-**Release verdict** — Release candidate. Stable 1.0 on HOLD pending live routing and end-to-end Internet acceptance.
+**Baseline** — `fc333e18e3ced9661084b8b852b52be67042ef68`. The original report is preserved in Git at that revision.
 
-**Host** — Windows 11 Pro x64, build 26300. Windows 10 and a cellular broadband modem were unavailable for testing.
+**Application source commit** — `dac2c08b827bda73be52dc2bbc58a460620c2191`. The executable reports this source revision in its product version. The repository delivery commit adds the current tests and documents.
 
-**Application source commit** — e10c54e9d9b3596a01928841858be9ff716c503f
+**Host** — Windows 11 Pro x64, build 26300. .NET SDK 10.0.405. This process was standard-user. Ethernet, Wi-Fi, USB tethering, Windows System Proxy and FlClash were available. Hyper-V/Sandbox were disabled, and no separate Windows network lab, Windows 10 client, cellular broadband modem, standalone VPN, or Tailscale installation was available for this run.
 
-## Build and artifact
+## Five carried acceptance items
 
-- .NET 10 LTS, SDK 10.0.405, Windows Forms and Windows native networking. Build and self-contained single-file publish succeeded with zero compilation warnings and errors.
-- Executable `C:\Users\Mirax\Desktop\NetSwitch\NetSwitch.exe` (portable, unsigned, x64, file version 1.0.0.0).
-- Size **51,733,749 bytes** (49.3 MiB). SHA-256 `70675d7cea7ae9e693d31af11c0f1857d70b4b3107ee9911a551fff7b141a248`.
-- Source `G:\Agent\GitHub\NetSwitch`. The shipped executable was launched directly and the endurance test used these exact bytes.
+| Item | Cause | Change or remaining action | Retest and evidence |
+| --- | --- | --- | --- |
+| RAM target | The baseline working set was 188.1 MiB, with 86.8 MiB private committed memory. Windows accounts resident runtime/image/shared pages in the working set. | Tried a stronger .NET GC memory setting. Matched 120-second trials reached 176.8 MiB with the original configuration and 177.1 MiB with the stronger setting. Retained the original GC setting. | `FAIL` for the footprint target. See the final soak and the two short-run measurements. The RAM thresholds are optimization objectives. |
+| LAN traffic during switching | Safe, independent Windows recovery was unavailable, so an elevated switch was not induced on the host. | Added protection against taking precedence away from the currently selected unmanaged default and rechecked the effective route before manual or automatic writes. | `BLOCKED` for live LAN traffic during a switch. The synthetic regression passed. See the soak's Windows route and route-journal comparison for monitoring-mode evidence. |
+| IPv4 and IPv6 | The IPv6 binding exists, but the host has no global IPv6 source. Ordinary IPv6 TCP loopback was denied and UDP timed out before invoking the NetSwitch binding. | Ran public IPv4 HTTPS with five alternate destinations. The public-HTTPS target validator now rejects local and common non-routable addresses, while allowing a local DNS resolver. | `PASS` for direct IPv4 HTTPS with alternate targets. `BLOCKED` for operational IPv6 and dual-stack switching. See native summaries and Windows socket results. |
+| Proxy compatibility | The default targets yielded TLS failure even after a TCP handshake. There were no independent live VPN or Tailscale setups. | Verified direct TLS with alternate destinations under the actual Windows System Proxy and FlClash configuration, and tested HTTP and SOCKS5 bypass with configured local fixtures. | `BLOCKED` for full compatibility across the requested five configurations. TCP/TLS on the physical paths and bypass of the test HTTP/SOCKS5 endpoints passed. |
+| Start with Windows | A fresh sign-in was unavailable in a disposable Windows environment. The host had no NetSwitch Run entry. | Checked the existing startup toggle and staging. The packaged duplicate was invoked with `--tray`, and the running release built the visible notification icon. | `BLOCKED` for Windows sign-in launching NetSwitch automatically. The Windows harness verified tray content and Exit plus startup-settings staging. |
 
-## Results
+## Real network evidence
 
-- Automated core and Windows checks — **38 PASS, 0 FAIL, 2 BLOCKED**. Core 32 PASS. Windows 6 PASS, 2 BLOCKED. The Windows checks include real IPv4 TCP and UDP sockets, authenticated HTTPS with a local certificate fixture, a fail-closed source check, dashboard and tray initialization, and settings staging.
-- Acceptance checklist — **22 PASS, 1 FAIL, 4 BLOCKED**. Simulations are annotated. The performance failure is the preferred working-set target.
-- The release executable's native diagnostic found four physical adapters and three usable interfaces with defaults. Ethernet, Wi-Fi, and USB tethering were present concurrently.
-- Six IPv4 TCP connections completed with the requested interface and corresponding local source confirmed by Winsock. Windows' ordinary IPv4 route selected FlClash for those targets. The native diagnostic observed invalid TLS replies or connection resets from the public targets. The separate local TLS fixture authenticated successfully. Direct WAN HTTPS, DNS and download estimation could therefore not be accepted end to end on this host.
-- IPv6 default-route lookup worked. The unbound Windows loopback control failed independently for IPv6 TCP (access denied) and UDP (no datagram before timeout). No system networking or security settings were changed.
-- Unsafe host route mutations were excluded. Windows Sandbox and Hyper-V were disabled and a separate Windows routing test environment was unavailable. The 50 switching cycles used a controlled simulated routing table. The host's IPv4 and IPv6 default route indices, next hops, and metrics matched before and after the soak.
+The final executable's diagnostic constrained Windows route lookup and the socket interface and local source on each physical interface. The ordinary route index for all five alternate IPv4 destinations was FlClash `38`. The corresponding constrained indices were Ethernet `13`, Wi-Fi `11` and USB tethering `10`.
 
-## Acceptance checklist
+| Physical interface | TCP connections | Authenticated IPv4 HTTPS |
+| --- | ---: | ---: |
+| Ethernet | 5/5 | 5/5 |
+| Wi-Fi | 5/5 | 4/5 |
+| USB tethering | 5/5 | 4/5 |
+
+The default IPv4 targets established six bound TCP connections but delivered zero valid HTTPS responses. The observed failures were corrupt TLS framing or a peer reset. The alternate public hosts returned ten HTTP 200 responses and three HTTP 404 responses over valid TLS. HTTP 404 confirms an authenticated server response. The initial alternate trial had five hits on Ethernet and timeouts on the other interfaces. The final round shows all three physical interfaces reaching the Internet, with transient destination failures still possible.
+
+The independent-path result covers sockets using the selected interface and source in Windows, with authenticated responses on all three interfaces while Windows' ordinary path used FlClash. No physical packet capture or live post-switch egress was available. A tunnel or filter below Winsock can still intercept traffic. The app reported the unmanaged path, which makes its automatic write path skip the switch when armed.
+
+IPv4 UDP loopback passed. No interface reported a valid direct DNS response with its detected resolvers or the five additional public resolvers. In the auxiliary UDP control, all nine queries were sent, three resolvers on each of three interfaces, and no reply reached the socket before the three-second deadline. This localizes the observed failure to UDP response delivery on the tested paths. The HTTPS monitor used explicit IPv4 addresses and normal hostname certificate validation, so direct DNS failure did not select an interface. A core regression confirmed that one unavailable target does not set the entire link offline. An auxiliary run of the same speed-probe code measured about 2.31 Mbps on Ethernet and 2.34 Mbps on USB tethering. The Wi-Fi sample was unavailable. No controlled degradation or real failover was exercised.
+
+The Windows System Proxy was enabled. FlClash's ordinary routing precedence was observed directly. Local TLS fixtures presented a valid certificate for a DNS hostname that would ordinarily use the configured HTTP or SOCKS5 proxy. The direct handler reached the TLS server, and neither proxy listener received a connection. The application makes no proxy configuration writes. Standalone VPN and Tailscale end-to-end behavior remain unverified. The routing simulation covers the unmanaged-default guard, strict refusal before writes, rollback, and restoration.
+
+## Final checklist
+
+The checklist has 27 items. Requirements for live operation are `BLOCKED` when the available evidence comes from simulations. The explicit simulation requirement is marked on its own row.
 
 | Acceptance item | Result | Evidence |
 | --- | --- | --- |
-| Discover network adapters | PASS | Native Windows discovery and profile names |
-| Simultaneous Ethernet and Wi-Fi | PASS | Native discovery and concurrent probe runs, with USB tethering also present |
-| Independent probing and binding | PASS | Six live IPv4 TCP handshakes with interface and source checks, plus IPv4 UDP control |
-| Pick best connection in Smart Auto | PASS | Policy simulation |
-| Change priority order | PASS | Reordered candidate selection in policy simulation |
-| Switch on primary outage | PASS | Policy and route-table simulation |
-| Switch on poor connection | PASS | Quality calculations and policy simulation |
-| Return after stable recovery | PASS | Policy and route-table simulation |
-| Prevent flapping | PASS | Margin, consecutive cycles and cooldown tests |
-| All connections offline | PASS | Policy simulation produced no change |
-| Recover from total outage | PASS | Policy simulation required consecutive healthy cycles |
-| Add and remove an adapter during execution | PASS | Removal and reappearance simulated, with inventory rebuilt each live probe cycle |
-| Manual network selection | PASS | Manual policy and shared transaction path simulated |
-| Preserve existing LAN traffic during switching | BLOCKED | Routing code edits default routes only. Live LAN traffic during an elevated switch was not exercised. |
-| IPv4 and IPv6 | BLOCKED | Live IPv4 binding and simulated dual-stack route changes passed. Unbound IPv6 controls failed on the host. |
-| Proxy compatibility | BLOCKED | FlClash precedence and HTTPS proxy bypass were observed in the native diagnostic and controlled handler test. Live authenticated public HTTPS and SOCKS integration remain unverified. |
-| VPN routes remain outside managed changes | PASS | Simulated unmanaged-route precedence rejected writes. Host route inventory was read-only. |
-| Roll back failed switching | PASS | Failed verification, partial write and prior-switch recovery simulated |
-| Restore original routing metrics | PASS | Original metrics restored in simulated transactions |
-| Notification area | PASS | Live tray icon creation, nine menu entries including its separator, and Exit action in the Windows harness |
-| Start with Windows | BLOCKED | Settings toggle staged successfully. A fresh Windows sign-in was not exercised. |
-| Save and restore settings | PASS | UTF-8 round trip and Windows settings dialog |
-| Prevent simultaneous instances | PASS | Second invocation of the packaged executable returned exit code 2 |
-| Recover after a crash | PASS | Pending journal and partial transaction simulated using persisted JSON |
-| Measure CPU and RAM | FAIL | CPU and startup measurements met targets. Working set exceeded the preferred 100 MiB. |
-| Run for at least 30 minutes | PASS | Exact release executable. See endurance measurements below. |
-| Perform 50 switching and restoration cycles | PASS | 50 dual-stack transitions and restorations, plus 50 selection-policy failover/recovery cycles, simulated |
+| Discover network adapters | PASS | Native inventory of four physical adapters |
+| Simultaneous Ethernet and Wi-Fi | PASS | Both and USB tethering were probed during live Windows cycles |
+| Independent probing and binding | PASS | 13 authenticated WAN responses using constrained sockets while the normal route used interface 38 |
+| Smart Auto selects the better connection | BLOCKED | Policy tests passed. No live route switch. |
+| Priority order selects the primary | BLOCKED | Policy tests passed. No live route switch. |
+| Primary outage transfers to backup | BLOCKED | Simulated switches passed. No live induced outage. |
+| Poor speed or quality causes failover | BLOCKED | Policy and speed probes tested. No controlled live degradation. |
+| Automatic return after recovery | BLOCKED | Simulation passed. No live recovery. |
+| Prevent repeated switching | BLOCKED | Cooldown and margin tested in policy. No live oscillation run. |
+| All uplinks lose Internet | BLOCKED | Offline policy simulation passed. |
+| Recover from total outage | BLOCKED | Confirmation tested in simulation. |
+| Add and remove a network adapter during use | BLOCKED | Hotplug simulated and native inventory refreshed. No live disconnect/reconnect. |
+| Manual network selection | BLOCKED | Shared transaction path verified in simulation. No live selection. |
+| Preserve LAN during switching | BLOCKED | Lab and independent recovery unavailable. |
+| IPv4 and IPv6 | BLOCKED | Real IPv4 HTTPS works with alternate targets. No operational host IPv6. |
+| System proxy, local proxies, TUN, VPN and Tailscale | BLOCKED | HTTP and SOCKS5 fixtures passed. System Proxy and FlClash observed in use. Separate VPN/Tailscale live runs outstanding. |
+| Preserve dedicated VPN routes in a switch | BLOCKED | Unmanaged-route guard and restoration passed in simulation. |
+| Roll back a failed live switch | BLOCKED | Verification failure and partial writes passed in simulation. |
+| Restore original metrics after a live switch | BLOCKED | Simulation passed. Read-only soak checks host route state. |
+| System Tray | PASS | Windows tray created and menu and Exit checked. |
+| Start with Windows | BLOCKED | Settings staging and the packaged tray path checked. No fresh Windows login. |
+| Save and restore settings | PASS | UTF-8 round trip and Windows dialog integration. |
+| Prevent simultaneous instances | PASS | Second invocation of the same release returned `2` during the soak. |
+| Recover after a live crash | BLOCKED | The persisted recovery journal was exercised in simulation. No live forced crash after route mutation. |
+| Measure CPU, startup and meet preferred RAM target | FAIL | Retest values below. Working set exceeds the target. |
+| Run final release for at least 30 minutes | PASS | See exact executable soak result below. |
+| At least 50 simulated switch and restore cycles | PASS | 50 full dual-stack route-table cycles and 50 priority policy cycles. |
 
-## Endurance measurements
+**Checklist** — 8 PASS, 1 FAIL, 18 BLOCKED. Automated results were 33 PASS in the core suite and 8 PASS, 0 FAIL, 2 BLOCKED in the Windows suite.
 
-| Metric | Observed |
+## Release executable and endurance
+
+- Desktop executable `C:\Users\Mirax\Desktop\NetSwitch\NetSwitch.exe`. Previous RC backed up as `NetSwitch-1.0.0-RC1.exe` before replacement.
+- Windows x64, self-contained single-file build. Product version `1.0.0-rc.2+dac2c08b827bda73be52dc2bbc58a460620c2191`. Size 51734846 bytes (49.3 MiB). SHA-256 `78aca5aa8beff05351eec182a6adcf816d7d85d986d91d5888bfa4998d1b21d5`.
+- Portable ZIP `artifacts/NetSwitch-1.0.0-rc.2-win-x64.zip`. The ZIP includes the verified executable, docs and the test evidence in its `evidence/` folder.
+
+| Metric | RC2 observed |
 | --- | ---: |
-| Monitored time | 1800.09 seconds |
+| Monitored seconds | 1800.02 |
 | Completed health cycles | 351 |
-| CPU average across 12 logical processors | 0.071% |
-| CPU peak sampled interval | 2.55% |
-| Working set at end | 188.1 MiB |
-| Peak observed working set | 197.1 MiB |
-| Private committed memory at end | 86.8 MiB |
-| Process launch to dashboard/tray readiness | about 1.1 seconds |
-| Longest measured gap between UI timer ticks | 478.9 ms (250 ms nominal) |
-| Background-monitor exceptions | 0 |
+| Average CPU across 12 logical processors | 0.067% |
+| Peak sampled CPU | 2.21% |
+| Working set at end | 183.7 MiB |
+| Peak sampled working set | 196.7 MiB |
+| Private committed memory at end | 85.4 MiB |
+| Managed startup to dashboard and tray readiness | 0.955 s |
+| Monitor exceptions | 0 |
+| Tray icon / menu entries | Created / 9 |
+| Exit codes, soak / second instance | 0 / 2 |
 
-The run used the default five-second interval, three connected physical interfaces, and the normal Windows dashboard and tray. No elevated route changes were enabled. The working-set preference remains unmet. The CPU percentage is normalized across logical processors, and the timing results apply to the Windows 11 test machine.
+Private committed memory at minute 11.4 was 86.0 MiB. The sampled values remained in a narrow range after warmup. The process test measures 30 minutes of behavior under the observed workload. The full Windows active route table, including default and specific routes, was identical before and after the monitor run. The application's routing recovery journal was unchanged. The exact evidence is in `release-soak.json`, `release-run-summary.json` and `soak-checkpoints.json`.
 
-`Probe loss` measures TCP connection-probe failure. Raw ICMP packet loss was outside the implemented measurement. NetSwitch can preserve monitoring during proxy use and report an unmanaged path. Full-tunnel routing can prevent physical-interface switching from changing the system's effective Internet path.
+The soak used the unarmed monitor with default targets. It did not exercise network switching. For the remaining cases, use the [isolated Windows acceptance checklist](MANUAL_ACCEPTANCE_FA.md).

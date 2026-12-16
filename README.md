@@ -6,7 +6,7 @@ NetSwitch is a portable Windows network monitor and failover utility. It support
 
 Open `NetSwitch.exe`. The app starts in monitoring mode. Select **Enable Switching** and approve Windows UAC to let NetSwitch change default routes in the current session. **Restore Windows Defaults** restores the route metrics saved by NetSwitch and disables switching. Closing the dashboard keeps the notification-area app running. Choose **Exit** in the notification area to close it and restore its routing changes.
 
-See [USER_GUIDE.md](USER_GUIDE.md) for mode selection, test destinations, proxy behavior, and recovery. See [TEST_REPORT.md](TEST_REPORT.md) for release evidence.
+See [USER_GUIDE.md](USER_GUIDE.md) for mode selection, test destinations, proxy behavior, and recovery. See [TEST_REPORT.md](TEST_REPORT.md) for release evidence and [the isolated Windows checklist](MANUAL_ACCEPTANCE_FA.md) for the pending live acceptance run.
 
 ## Source and build
 

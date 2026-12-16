@@ -138,6 +138,7 @@ internal static class Program
 
     private static async Task HttpsAsync(string proxyScheme)
     {
+        const string probeHost = "netswitch-probe.invalid";
         using var rootKey = RSA.Create(2048);
         using var serverKey = RSA.Create(2048);
         var rootRequest = new CertificateRequest("CN=NetSwitch fixture CA", rootKey, HashAlgorithmName.SHA256,
@@ -146,9 +147,9 @@ internal static class Program
         rootRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
         var now = DateTimeOffset.UtcNow;
         using var root = rootRequest.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
-        var serverRequest = new CertificateRequest("CN=localhost", serverKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var serverRequest = new CertificateRequest($"CN={probeHost}", serverKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var san = new SubjectAlternativeNameBuilder();
-        san.AddDnsName("localhost");
+        san.AddDnsName(probeHost);
         serverRequest.CertificateExtensions.Add(san.Build());
         serverRequest.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
             new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: true));
@@ -168,7 +169,7 @@ internal static class Program
         using var timeout = new CancellationTokenSource(6000);
         var serverTask = ServeTls(server, serverCertificate, timeout.Token);
 
-        var uri = new Uri($"https://localhost:{port}/probe");
+        var uri = new Uri($"https://{probeHost}:{port}/probe");
         var endpointType = Type("Probes").GetNestedType("Endpoint", BindingFlags.NonPublic)!;
         var endpoint = Activator.CreateInstance(endpointType, uri, address, null)!;
         double? connected = null;
@@ -184,7 +185,9 @@ internal static class Program
         string response;
         try
         {
-            HttpClient.DefaultProxy = new WebProxy($"{proxyScheme}://127.0.0.1:{proxyPort}", BypassOnLocal: false);
+            var configuredProxy = new WebProxy($"{proxyScheme}://127.0.0.1:{proxyPort}", BypassOnLocal: false);
+            Require(!configuredProxy.IsBypassed(uri), "The fixture's URL must ordinarily be sent to its configured proxy.");
+            HttpClient.DefaultProxy = configuredProxy;
             response = await client.GetStringAsync(uri, timeout.Token).ConfigureAwait(false);
         }
         catch
