@@ -23,14 +23,16 @@ public sealed record Settings
     public int SpeedIntervalSeconds { get; set; } = 60;
     public int SpeedBytes { get; set; } = 262144;
     public bool SpeedEnabled { get; set; } = true;
+    public bool FlClashCompatibility { get; set; } = true;
     [Browsable(false)] public string Theme { get; set; } = "Follow System";
     [Browsable(false)] public List<string> Priority { get; set; } = [];
     [Browsable(false)] public Dictionary<string, AdapterSettings> Adapters { get; set; } = [];
     [Browsable(false)]
     public List<ProbeTarget> Targets { get; set; } =
     [
-        new("https://one.one.one.one/cdn-cgi/trace", "1.1.1.1", "2606:4700:4700::1111", "1.1.1.1", "2606:4700:4700::1111"),
-        new("https://dns.google/resolve?name=example.com", "8.8.8.8", "2001:4860:4860::8888", "8.8.8.8", "2001:4860:4860::8888")
+        new("https://www.cloudflare.com/cdn-cgi/trace", "104.16.124.96", "2606:4700::6810:7c60", "1.1.1.1", "2606:4700:4700::1111"),
+        new("https://www.gstatic.com/generate_204", "142.251.150.120", "2a00:1450:4001:82f::2003", "8.8.8.8", "2001:4860:4860::8888"),
+        new("https://github.com/robots.txt", "140.82.114.4", "", "", "")
     ];
     [Browsable(false)] public string SpeedUrl { get; set; } = "https://speed.cloudflare.com/__down?bytes={bytes}";
     [Browsable(false)] public string SpeedIPv4 { get; set; } = "162.159.140.220";

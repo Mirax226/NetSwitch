@@ -48,13 +48,55 @@ try {
             }
             if ($errors.Count) { throw ($errors -join [Environment]::NewLine) }
         }
+        function Restore-InterfacePhase($Changes) {
+            if ($null -eq $Changes) { return }
+            $items = @($Changes)
+            [array]::Reverse($items)
+            $errors = [Collections.Generic.List[string]]::new()
+            foreach ($change in $items) {
+                try {
+                    $family = switch ([int]$change.Key.Family) { 2 { 'IPv4' } 23 { 'IPv6' } default { throw 'Invalid saved interface family.' } }
+                    $guid = [guid]$change.Key.AdapterId
+                    $adapters = @(Get-NetAdapter -IncludeHidden | Where-Object { [guid]$_.InterfaceGuid -eq $guid })
+                    if ($adapters.Count -ne 1) { throw 'A saved network adapter is unavailable.' }
+                    $idx = $adapters[0].ifIndex
+                    $iface = Get-NetIPInterface -PolicyStore ActiveStore -AddressFamily $family -InterfaceIndex $idx
+                    $beforeAuto = [bool]$change.Before.Automatic
+                    $beforeMetric = [uint16]$change.Before.Metric
+                    $afterAuto = [bool]$change.After.Automatic
+                    $afterMetric = [uint16]$change.After.Metric
+                    $curAuto = ($iface.AutomaticMetric -eq 'Enabled')
+                    if ($beforeAuto -and $curAuto) { continue }
+                    if (!$beforeAuto -and !$curAuto -and $iface.InterfaceMetric -eq $beforeMetric) { continue }
+                    if (($afterAuto -and !$curAuto) -or (!$afterAuto -and ($curAuto -or $iface.InterfaceMetric -ne $afterMetric))) {
+                        throw 'A saved interface metric was changed by Windows or another program.'
+                    }
+                    if ($beforeAuto) {
+                        Set-NetIPInterface -InterfaceIndex $idx -AddressFamily $family -AutomaticMetric Enabled -Confirm:$false
+                        if ((Get-NetIPInterface -PolicyStore ActiveStore -AddressFamily $family -InterfaceIndex $idx).AutomaticMetric -ne 'Enabled') {
+                            throw 'Windows did not confirm automatic metric recovery.'
+                        }
+                    } else {
+                        Set-NetIPInterface -InterfaceIndex $idx -AddressFamily $family -InterfaceMetric $beforeMetric -Confirm:$false
+                        $check = Get-NetIPInterface -PolicyStore ActiveStore -AddressFamily $family -InterfaceIndex $idx
+                        if ($check.AutomaticMetric -ne 'Disabled' -or $check.InterfaceMetric -ne $beforeMetric) {
+                            throw 'Windows did not confirm interface metric recovery.'
+                        }
+                    }
+                } catch { $errors.Add($_.Exception.Message) }
+            }
+            if ($errors.Count) { throw ($errors -join [Environment]::NewLine) }
+        }
         $journal = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
         if ($null -eq $journal -or !$journal.PSObject.Properties['Original'] -or !$journal.PSObject.Properties['Pending']) {
             throw 'Invalid NetSwitch recovery journal.'
         }
-        if ($null -ne $journal.Pending) {
-            Restore-Phase $journal.Pending
+        $hasPendingIf = $journal.PSObject.Properties['PendingInterfaces'] -and $null -ne $journal.PendingInterfaces
+        if ($null -ne $journal.Pending -or $hasPendingIf) {
+            if ($null -ne $journal.Pending) { Restore-Phase $journal.Pending }
+            if ($hasPendingIf) { Restore-InterfacePhase $journal.PendingInterfaces }
             $journal.Pending = $null
+            if ($journal.PSObject.Properties['PendingInterfaces']) { $journal.PendingInterfaces = $null }
             $pendingPath = "$path.manual.tmp"
             $json = $journal | ConvertTo-Json -Depth 8
             $stream = [IO.File]::Open($pendingPath,[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None)
@@ -66,8 +108,11 @@ try {
             [IO.File]::Replace($pendingPath,$path,[NullString]::Value)
         }
         Restore-Phase $journal.Original
+        if ($journal.PSObject.Properties['OriginalInterfaces'] -and $null -ne $journal.OriginalInterfaces) {
+            Restore-InterfacePhase $journal.OriginalInterfaces
+        }
         Remove-Item -LiteralPath $path
-        Write-Host 'Windows confirmed restoration of saved NetSwitch routes.'
+        Write-Host 'Windows confirmed restoration of saved NetSwitch routes and interface metrics.'
     } finally {
         if ($locked) { $mutex.ReleaseMutex() }
         $mutex.Dispose()

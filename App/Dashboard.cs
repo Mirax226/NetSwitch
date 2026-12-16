@@ -221,7 +221,7 @@ internal sealed class Dashboard : Form
                 }
                 if (!unhealthy) manualAlert = false;
             }
-            if (!armed || result.Overlay || DateTimeOffset.UtcNow < nextRetry || cancellation.IsCancellationRequested) return;
+            if (!armed || (result.Overlay && !result.OverlayManaged) || DateTimeOffset.UtcNow < nextRetry || cancellation.IsCancellationRequested) return;
             var target = policy.Choose(settings, automatic, result.Active, DateTimeOffset.UtcNow, lastSwitch);
             if (target is not null) await SwitchTo(target);
         }
@@ -251,15 +251,16 @@ internal sealed class Dashboard : Form
         busy = true;
         try
         {
+            var overlayManaged = snapshot.Overlay && snapshot.OverlayManaged;
             await Task.Run(() =>
             {
                 // Recheck the current egress before writes, including after a manual selection.
                 var adapters = WindowsNetwork.Discover(windows.Read());
-                if (destinations.Any(endpoint => WindowsNetwork.Best(endpoint.Address) is { } path &&
+                if (!overlayManaged && destinations.Any(endpoint => WindowsNetwork.Best(endpoint.Address) is { } path &&
                     path.Index != target.Adapter.Index && !adapters.Any(adapter => adapter.Index == path.Index && managed.Contains(adapter.Id))))
                     throw new InvalidOperationException("An unmanaged route has precedence for a test destination.");
                 routing.Switch(id, managed, families, () =>
-                    Probes.VerifyDefault(target.Adapter, destinations, timeout).GetAwaiter().GetResult());
+                    Probes.VerifyDefault(target.Adapter, destinations, timeout, overlayManaged, windows).GetAwaiter().GetResult());
             });
             lastSwitch = DateTimeOffset.UtcNow;
             status = $"Switched to {name}.";
@@ -318,7 +319,10 @@ internal sealed class Dashboard : Form
         var active = snapshot?.Networks.FirstOrDefault(item => item.Adapter.Id == snapshot.Active);
         var quality = paused ? null : active?.Quality;
         var name = active is null ? "—" : DisplayName(active.Adapter);
-        if (snapshot?.Overlay == true) name = active is null ? "Unmanaged route" : $"{name} / unmanaged route";
+        if (snapshot?.Overlay == true)
+            name = snapshot.OverlayManaged
+                ? (active is null ? "Proxy/TUN overlay" : $"{name} (Proxy/TUN)")
+                : (active is null ? "Unmanaged route" : $"{name} / unmanaged route");
         var last = lastSwitch?.ToLocalTime().ToString("HH:mm:ss") ?? "—";
         var check = paused ? "Paused" : cycle is { IsCompleted: false } ? "Checking" :
             $"{Math.Max(0, (int)Math.Ceiling((next - DateTimeOffset.UtcNow).TotalSeconds))} s";

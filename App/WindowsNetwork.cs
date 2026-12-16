@@ -39,8 +39,9 @@ internal sealed class WindowsNetwork : IRouteStore
             var row = new InterfaceRow { Luid = luid };
             var physical = GetIfEntry2(ref row) == 0 && (row.Flags & 1) != 0 &&
                 adapter.NetworkInterfaceType is not (NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel or NetworkInterfaceType.Ppp) &&
-                !new[] { "VPN", "Tailscale", "WireGuard", "Wintun", "Hyper-V", "TAP-Windows", "VirtualBox", "VMware" }
-                    .Any(label => adapter.Description.Contains(label, StringComparison.OrdinalIgnoreCase));
+                !new[] { "VPN", "Tailscale", "WireGuard", "Wintun", "FlClash", "Clash", "Sing-Box", "Hyper-V", "TAP-Windows", "VirtualBox", "VMware" }
+                    .Any(label => adapter.Description.Contains(label, StringComparison.OrdinalIgnoreCase) ||
+                        adapter.Name.Contains(label, StringComparison.OrdinalIgnoreCase));
             IPAddress[] addresses;
             IPAddress[] dns;
             try
@@ -65,7 +66,7 @@ internal sealed class WindowsNetwork : IRouteStore
         var entry = new IpInterface { Family = row.NextHop.Family, Luid = luid };
         Check(GetIpInterfaceEntry(ref entry));
         return new DefaultRoute(new(guid.ToString("D"), row.NextHop.Family, row.NextHop.ToAddress().ToString()),
-            row.Metric, entry.Metric);
+            row.Metric, entry.Metric, entry.UseAutomaticMetric != 0);
     }).ToArray();
 
     public void Replace(RouteChange change)
@@ -78,6 +79,21 @@ internal sealed class WindowsNetwork : IRouteStore
             throw new InvalidOperationException("The selected default route changed.");
         row.Metric = change.After;
         Check(SetIpForwardEntry2(ref row));
+    }
+
+    public void ReplaceInterface(InterfaceChange change)
+    {
+        if (!Guid.TryParse(change.Key.AdapterId, out var guid)) throw new InvalidDataException("Invalid network interface.");
+        Check(ConvertInterfaceGuidToLuid(ref guid, out var luid));
+        var entry = new IpInterface { Family = (ushort)change.Key.Family, Luid = luid };
+        Check(GetIpInterfaceEntry(ref entry));
+        var isAuto = entry.UseAutomaticMetric != 0;
+        if (change.Before.Automatic ? !isAuto : isAuto || entry.Metric != change.Before.Metric)
+            throw new InvalidOperationException("The selected interface metric changed.");
+        if (change.Key.Family == 2) entry.SitePrefixLength = 0;
+        entry.UseAutomaticMetric = (byte)(change.After.Automatic ? 1 : 0);
+        entry.Metric = change.After.Automatic ? 0u : change.After.Metric;
+        Check(SetIpInterfaceEntry(ref entry));
     }
 
     internal static (uint Index, IPAddress Source, byte Prefix)? Best(IPAddress destination, uint index = 0)
@@ -193,6 +209,8 @@ internal sealed class WindowsNetwork : IRouteStore
     {
         [FieldOffset(0)] internal ushort Family;
         [FieldOffset(8)] internal ulong Luid;
+        [FieldOffset(44)] internal byte UseAutomaticMetric;
+        [FieldOffset(144)] internal uint SitePrefixLength;
         [FieldOffset(148)] internal uint Metric;
     }
 
@@ -205,6 +223,7 @@ internal sealed class WindowsNetwork : IRouteStore
 
     [DllImport("iphlpapi.dll")] private static extern uint GetIfEntry2(ref InterfaceRow row);
     [DllImport("iphlpapi.dll")] private static extern uint GetIpInterfaceEntry(ref IpInterface row);
+    [DllImport("iphlpapi.dll")] private static extern uint SetIpInterfaceEntry(ref IpInterface row);
     [DllImport("iphlpapi.dll")] private static extern uint GetIpForwardTable2(ushort family, out IntPtr table);
     [DllImport("iphlpapi.dll")] private static extern void FreeMibTable(IntPtr table);
     [DllImport("iphlpapi.dll")] private static extern uint SetIpForwardEntry2(ref ForwardRow row);

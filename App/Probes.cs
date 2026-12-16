@@ -122,9 +122,30 @@ internal static class Probes
         }
     }
 
-    internal static async Task<bool> VerifyDefault(Adapter adapter, Endpoint[] destinations, int timeout)
+    internal static async Task<bool> VerifyDefault(Adapter adapter, Endpoint[] destinations, int timeout,
+        bool overlayManaged = false, IRouteStore? store = null)
     {
-        if (destinations.Length == 0 || !destinations.All(endpoint => WindowsNetwork.Best(endpoint.Address)?.Index == adapter.Index))
+        if (destinations.Length == 0) return false;
+        if (overlayManaged && store is not null)
+        {
+            var routes = store.Read();
+            var families = destinations.Select(endpoint => (int)endpoint.Address.AddressFamily).Distinct();
+            foreach (var family in families)
+            {
+                var familyRoutes = routes.Where(route => route.Key.Family == family).ToArray();
+                var leader = familyRoutes.MinBy(route => (ulong)route.InterfaceMetric + route.Metric);
+                var ifLeader = familyRoutes.MinBy(route => route.InterfaceMetric);
+                if (leader is null || leader.Key.AdapterId != adapter.Id ||
+                    ifLeader is null || ifLeader.Key.AdapterId != adapter.Id)
+                    return false;
+            }
+            return destinations.All(endpoint =>
+                WindowsNetwork.Best(endpoint.Address, adapter.Index) is { } path &&
+                path.Index == adapter.Index &&
+                adapter.Addresses.Contains(path.Source));
+        }
+
+        if (!destinations.All(endpoint => WindowsNetwork.Best(endpoint.Address)?.Index == adapter.Index))
             return false;
         var connections = await Task.WhenAll(destinations.Select(endpoint =>
             Reach(adapter, endpoint, timeout, CancellationToken.None, pin: false))).ConfigureAwait(false);

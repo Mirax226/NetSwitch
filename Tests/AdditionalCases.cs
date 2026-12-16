@@ -201,6 +201,43 @@ internal static class AdditionalCases
                 Require(table.Signature() == original && !File.Exists(path));
             }
         }));
+        yield return ("Proxy-aware switching updates InterfaceMetric and restores AutomaticMetric", () => WithFolder(path =>
+        {
+            var table = new RouteMemory([
+                new(new("usb", 2, "10.0.0.1"), 0, 25, true),
+                new(new("eth", 2, "192.168.1.1"), 0, 35, true),
+                new(new("wifi", 2, "192.168.0.1"), 0, 55, true)
+            ]);
+            var original = table.Signature();
+            new RouteTransaction(table, path).Switch("eth", ["usb", "eth", "wifi"], [2],
+                () => table.Winner(2) == "eth" && table.InterfaceWinner(2) == "eth");
+            Require(table.InterfaceWinner(2) == "eth");
+            Require(table.Read().Single(r => r.Key.AdapterId == "eth").InterfaceMetric == 5);
+            Require(!table.Read().Single(r => r.Key.AdapterId == "eth").AutomaticMetric);
+            // Switching again from eth (5) to wifi demotes eth to >= 55 and promotes wifi to 5.
+            new RouteTransaction(table, path).Switch("wifi", ["usb", "eth", "wifi"], [2],
+                () => table.Winner(2) == "wifi" && table.InterfaceWinner(2) == "wifi");
+            Require(table.InterfaceWinner(2) == "wifi");
+            Require(table.Read().Single(r => r.Key.AdapterId == "wifi").InterfaceMetric == 5);
+            Require(table.Read().Single(r => r.Key.AdapterId == "eth").InterfaceMetric >= 55);
+            new RouteTransaction(table, path).Restore();
+            Require(table.Signature() == original && !File.Exists(path));
+        }));
+        yield return ("Reconnected adapter reset to baseline metric still allows automatic recovery", () => WithFolder(path =>
+        {
+            var table = new RouteMemory([
+                new(new("eth", 2, "192.168.1.1"), 0, 35, true),
+                new(new("wifi", 2, "192.168.0.1"), 0, 25, true)
+            ]);
+            var original = table.Signature();
+            new RouteTransaction(table, path).Switch("eth", ["eth", "wifi"], [2], () => table.InterfaceWinner(2) == "eth");
+            // Simulate Windows resetting eth back to its original automatic metric after cable/adapter reconnect
+            table.ReplaceInterface(new(new("eth", 2), new(5, false), new(35, true)));
+            new RouteTransaction(table, path).Switch("eth", ["eth", "wifi"], [2], () => table.InterfaceWinner(2) == "eth");
+            Require(table.InterfaceWinner(2) == "eth");
+            new RouteTransaction(table, path).Restore();
+            Require(table.Signature() == original && !File.Exists(path));
+        }));
     }
 
     private static void Switch(RouteMemory table, string path, string target) =>
@@ -252,6 +289,21 @@ internal static class AdditionalCases
             if (route.Metric != change.Before) throw new InvalidOperationException("Concurrent metric change");
             routes[change.Key] = route with { Metric = change.After };
         }
+        public void ReplaceInterface(InterfaceChange change)
+        {
+            Writes++;
+            if (Writes == FailOnWrite) throw new IOException("Synthetic interface write rejected");
+            var keys = routes.Keys.Where(key => key.AdapterId == change.Key.AdapterId && key.Family == change.Key.Family).ToArray();
+            if (keys.Length == 0) throw new InvalidOperationException("Missing interface");
+            foreach (var key in keys)
+            {
+                var route = routes[key];
+                var matches = change.Before.Automatic ? route.AutomaticMetric : !route.AutomaticMetric && route.InterfaceMetric == change.Before.Metric;
+                if (!matches) throw new InvalidOperationException("Concurrent interface metric change");
+                var newMetric = change.After.Automatic ? change.After.Metric : change.After.Metric;
+                routes[key] = route with { InterfaceMetric = newMetric, AutomaticMetric = change.After.Automatic };
+            }
+        }
         internal void Set(string adapter, int family, uint metric)
         {
             var route = routes.Values.Single(item => item.Key.AdapterId == adapter && item.Key.Family == family);
@@ -259,6 +311,8 @@ internal static class AdditionalCases
         }
         internal string? Winner(int family) => routes.Values.Where(item => item.Key.Family == family)
             .MinBy(item => item.Metric + item.InterfaceMetric)?.Key.AdapterId;
-        internal string Signature() => string.Join('|', routes.Values.Select(row => $"{row.Key}:{row.Metric}"));
+        internal string? InterfaceWinner(int family) => routes.Values.Where(item => item.Key.Family == family)
+            .MinBy(item => item.InterfaceMetric)?.Key.AdapterId;
+        internal string Signature() => string.Join('|', routes.Values.Select(row => $"{row.Key}:{row.Metric}:{row.InterfaceMetric}:{row.AutomaticMetric}"));
     }
 }
