@@ -25,7 +25,9 @@ internal static class Program
             ("Windows v4 DNS datagram interface constraint", () => Loopback(IPAddress.Loopback, SocketType.Dgram)),
             ("Windows v6 DNS datagram interface constraint", () => Loopback(IPAddress.IPv6Loopback, SocketType.Dgram)),
             ("Windows rejects a source address outside the selected adapter", WrongSource),
-            ("Windows bound HTTPS validates a controlled TLS endpoint without a proxy", Https),
+            ("Windows bound HTTPS validates TLS with an HTTP proxy configured", () => Https("http")),
+            ("Windows bound HTTPS validates TLS with a SOCKS5 proxy configured", () => Https("socks5")),
+            ("Local and non-routable HTTPS targets cannot be classified as Internet", InternetTargets),
             ("Windows dashboard, tray menu and dark/light themes initialize", Dashboard),
             ("Windows settings dialog validates and stages changes", SettingsDialog)
         };
@@ -94,6 +96,27 @@ internal static class Program
         throw new InvalidOperationException("The interface/source check did not refuse the connection.");
     }
 
+    private static void InternetTargets()
+    {
+        var validate = Type("Preferences").GetMethod("Validate", Internal)!;
+        var settings = new Settings();
+        var original = settings.Targets[0];
+        foreach (var address in new[] { "127.0.0.1", "10.1.2.3", "100.64.0.1", "172.31.0.3", "192.168.1.1", "169.254.1.2", "0.0.0.0", "224.0.0.1" })
+            ExpectInvalid(original with { IPv4 = address });
+        foreach (var address in new[] { "::1", "::", "fc00::1", "fe80::1", "ff02::1", "::ffff:127.0.0.1" })
+            ExpectInvalid(original with { IPv6 = address });
+        settings.Targets[0] = original with { DnsIPv4 = "192.168.1.1" };
+        Require(Equals(validate.Invoke(null, [settings]), settings), "Public targets with a local DNS resolver should be accepted.");
+
+        void ExpectInvalid(ProbeTarget target)
+        {
+            settings.Targets[0] = target;
+            try { validate.Invoke(null, [settings]); }
+            catch (TargetInvocationException error) when (error.InnerException is InvalidDataException) { return; }
+            throw new InvalidOperationException("An HTTPS target used a non-public address: " + target);
+        }
+    }
+
     private static Task<Socket> Connect(IPAddress address, int port, SocketType type, IPAddress[] sources, CancellationToken token)
     {
         return (Task<Socket>)Type("WindowsNetwork").GetMethod("Connect", Internal)!
@@ -111,9 +134,9 @@ internal static class Program
             sources, Array.Empty<IPAddress>(), Array.Empty<DefaultRoute>())!;
     }
 
-    private static void Https() => HttpsAsync().GetAwaiter().GetResult();
+    private static void Https(string proxyScheme) => HttpsAsync(proxyScheme).GetAwaiter().GetResult();
 
-    private static async Task HttpsAsync()
+    private static async Task HttpsAsync(string proxyScheme)
     {
         using var rootKey = RSA.Create(2048);
         using var serverKey = RSA.Create(2048);
@@ -138,6 +161,9 @@ internal static class Program
         var address = IPAddress.Loopback;
         using var server = new TcpListener(address, 0);
         server.Start();
+        using var proxy = new TcpListener(address, 0);
+        proxy.Start();
+        var proxyPort = ((IPEndPoint)proxy.LocalEndpoint).Port;
         var port = ((IPEndPoint)server.LocalEndpoint).Port;
         using var timeout = new CancellationTokenSource(6000);
         var serverTask = ServeTls(server, serverCertificate, timeout.Token);
@@ -153,16 +179,23 @@ internal static class Program
         var chain = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust, RevocationMode = X509RevocationMode.NoCheck };
         chain.CustomTrustStore.Add(root);
         handler.SslOptions.CertificateChainPolicy = chain;
+        var originalProxy = HttpClient.DefaultProxy;
         using var client = new HttpClient(handler);
         string response;
-        try { response = await client.GetStringAsync(uri, timeout.Token).ConfigureAwait(false); }
+        try
+        {
+            HttpClient.DefaultProxy = new WebProxy($"{proxyScheme}://127.0.0.1:{proxyPort}", BypassOnLocal: false);
+            response = await client.GetStringAsync(uri, timeout.Token).ConfigureAwait(false);
+        }
         catch
         {
             if (serverTask.IsFaulted) await serverTask.ConfigureAwait(false);
             throw;
         }
+        finally { HttpClient.DefaultProxy = originalProxy; }
         await serverTask.ConfigureAwait(false);
-        Require(response == "OK" && connected.HasValue, "The bound and authenticated HTTPS response was not received.");
+        Require(response == "OK" && connected.HasValue && !proxy.Pending(),
+            "The bound and authenticated HTTPS response did not bypass the proxy.");
     }
 
     private static async Task ServeTls(TcpListener server, X509Certificate2 certificate, CancellationToken token)

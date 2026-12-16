@@ -157,6 +157,16 @@ internal static class AdditionalCases
             Reject<InvalidOperationException>(() => Switch(table, path, "b"));
             Require(table.Writes == 0 && !File.Exists(path));
         }));
+        yield return ("An active unmanaged default cannot be displaced by lowering a managed metric", () => WithFolder(path =>
+        {
+            var table = Sample();
+            table.Set("vpn", 2, 25);
+            table.Set("a", 2, 30);
+            var before = table.Signature();
+            Require(table.Winner(2) == "vpn");
+            Reject<InvalidOperationException>(() => Switch(table, path, "b"));
+            Require(table.Writes == 0 && table.Signature() == before && !File.Exists(path));
+        }));
         yield return ("Recovery after partial crash returns to original routes", () => WithFolder(path =>
         {
             var table = Sample();

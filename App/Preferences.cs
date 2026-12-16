@@ -29,11 +29,12 @@ internal static class Preferences
 
         if (settings.Targets is null || settings.Targets.Count is < 2 or > 6 ||
             settings.Targets.Any(target => target is null || !Https(target.Url) ||
-                !Literal(target.IPv4, AddressFamily.InterNetwork) || !Literal(target.IPv6, AddressFamily.InterNetworkV6) ||
+                !InternetLiteral(target.IPv4, AddressFamily.InterNetwork) ||
+                !InternetLiteral(target.IPv6, AddressFamily.InterNetworkV6) ||
                 !Literal(target.DnsIPv4, AddressFamily.InterNetwork) || !Literal(target.DnsIPv6, AddressFamily.InterNetworkV6) ||
                 (target.IPv4.Length == 0 && target.IPv6.Length == 0)) ||
             settings.Targets.Select(target => new Uri(target.Url).IdnHost).Distinct(StringComparer.OrdinalIgnoreCase).Count() < 2)
-            throw new InvalidDataException("Enter two to six HTTPS targets on at least two hosts, with matching IP literals.");
+            throw new InvalidDataException("Enter two to six HTTPS targets on at least two hosts, with matching public IP literals.");
 
         if (settings.SpeedUrl is null || !Https(settings.SpeedUrl.Replace("{bytes}", "8192")) ||
             !Literal(settings.SpeedIPv4, AddressFamily.InterNetwork) || !Literal(settings.SpeedIPv6, AddressFamily.InterNetworkV6))
@@ -46,6 +47,20 @@ internal static class Preferences
 
     private static bool Literal(string? value, AddressFamily family) => value is not null &&
         (value.Length == 0 || (IPAddress.TryParse(value, out var address) && address.AddressFamily == family));
+
+    private static bool InternetLiteral(string? value, AddressFamily family)
+    {
+        if (value == "") return true;
+        if (!IPAddress.TryParse(value, out var address) || address.AddressFamily != family) return false;
+        var bytes = address.GetAddressBytes();
+        if (family == AddressFamily.InterNetworkV6)
+            return address.ScopeId == 0 && (bytes[0] & 0xe0) == 0x20 &&
+                !bytes.AsSpan(0, 4).SequenceEqual(new byte[] { 0x20, 0x01, 0x0d, 0xb8 });
+
+        return bytes[0] is not (0 or 10 or 127 or >= 224) && (bytes[0], bytes[1], bytes[2]) is not
+            ((100, >= 64 and <= 127, _) or (169, 254, _) or (172, >= 16 and <= 31, _) or
+             (192, 168, _) or (192, 0, 2) or (198, 18 or 19, _) or (198, 51, 100) or (203, 0, 113));
+    }
 
     internal static bool Startup
     {

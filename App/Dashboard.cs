@@ -253,11 +253,11 @@ internal sealed class Dashboard : Form
         {
             await Task.Run(() =>
             {
-                // Refuse to alter metrics when an explicit unmanaged route controls the test path.
+                // Recheck the current egress before writes, including after a manual selection.
                 var adapters = WindowsNetwork.Discover(windows.Read());
-                if (destinations.Any(endpoint => WindowsNetwork.Best(endpoint.Address) is { Prefix: > 0 } path &&
+                if (destinations.Any(endpoint => WindowsNetwork.Best(endpoint.Address) is { } path &&
                     path.Index != target.Adapter.Index && !adapters.Any(adapter => adapter.Index == path.Index && managed.Contains(adapter.Id))))
-                    throw new InvalidOperationException("An unmanaged destination-specific route has precedence.");
+                    throw new InvalidOperationException("An unmanaged route has precedence for a test destination.");
                 routing.Switch(id, managed, families, () =>
                     Probes.VerifyDefault(target.Adapter, destinations, timeout).GetAwaiter().GetResult());
             });

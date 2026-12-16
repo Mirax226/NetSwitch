@@ -62,7 +62,7 @@ internal sealed class SettingsDialog : Form
         targets.Controls.Add(endpoints);
         targets.Controls.Add(new Label
         {
-            Text = "Use HTTPS URLs and the matching IPv4 or IPv6 addresses. An empty address skips that family.",
+            Text = "Use HTTPS URLs and the matching public IPv4 or IPv6 addresses. An empty address skips that family.",
             Dock = DockStyle.Top, Height = 42, Padding = new(6)
         });
         tabs.TabPages.Add(targets);

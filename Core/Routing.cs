@@ -27,6 +27,10 @@ public sealed class RouteTransaction(IRouteStore store, string path)
             var preferred = defaults.Where(route => route.Key.AdapterId == target).MinBy(Effective);
             if (preferred is null) continue;
             var competing = defaults.Where(route => route.Key.AdapterId != target).ToArray();
+            var bestManaged = defaults.Where(route => managed.Contains(route.Key.AdapterId)).MinBy(Effective);
+            if (bestManaged is null || competing.Any(route => !managed.Contains(route.Key.AdapterId) &&
+                    Effective(route) <= Effective(bestManaged)))
+                throw new InvalidOperationException("An unmanaged default route has precedence.");
             if (competing.All(route => Effective(route) > Effective(preferred))) continue;
             var preferredMetric = Math.Min(preferred.Metric, 1);
             var targetEffective = (ulong)preferred.InterfaceMetric + preferredMetric;
