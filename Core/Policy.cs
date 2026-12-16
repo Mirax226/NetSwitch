@@ -112,7 +112,7 @@ public sealed record Settings
     };
 }
 
-public sealed record AdapterSettings(string Alias = "", bool Excluded = false, bool DisableSpeed = false);
+public sealed record AdapterSettings(string Alias = "", bool Excluded = false, bool DisableSpeed = false, double? DataCapMb = null);
 public sealed record ProbeTarget(string Url, string IPv4, string IPv6, string DnsIPv4, string DnsIPv6);
 public sealed record NetworkState(string Id, int? Score, int Healthy, int Failures, int Poor, int Samples, bool Known = true);
 public sealed record SwitchDecision(string? TargetId, string Reason);
@@ -153,6 +153,12 @@ public sealed class SwitchPolicy
     public string? Choose(Settings settings, IReadOnlyList<NetworkState> networks, string? active,
         DateTimeOffset now, DateTimeOffset? lastSwitch) =>
         ChooseWithReason(settings, networks, active, now, lastSwitch).TargetId;
+
+    public string? ChooseNextBest(IReadOnlyList<NetworkState> networks, string? active) =>
+        networks.Where(network => network.Id != active && network.Known && network.Failures == 0 && network.Score.HasValue)
+            .OrderByDescending(network => network.Score)
+            .ThenByDescending(network => network.Healthy)
+            .FirstOrDefault()?.Id;
 
     public SwitchDecision ChooseWithReason(Settings settings, IReadOnlyList<NetworkState> networks, string? active,
         DateTimeOffset now, DateTimeOffset? lastSwitch)

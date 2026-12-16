@@ -7,7 +7,8 @@ internal sealed record Readout(
     Adapter Adapter,
     Quality? Quality,
     ProbeEndpointSnapshot[] Probes,
-    double?[] LatencyHistory);
+    double?[] LatencyHistory,
+    TrafficSnapshot? Traffic = null);
 
 internal sealed record MonitorSnapshot(
     Readout[] Networks,
@@ -32,6 +33,7 @@ internal sealed class Monitoring(WindowsNetwork windows) : IDisposable
     }
 
     private readonly Dictionary<string, Track> history = [];
+    private readonly TrafficTracker trafficTracker = new();
     private readonly CancellationTokenSource speedLifetime = new();
     private readonly SemaphoreSlim speedGate = new(1, 1);
     private int staggerCounter;
@@ -39,11 +41,19 @@ internal sealed class Monitoring(WindowsNetwork windows) : IDisposable
     internal async Task<MonitorSnapshot> Read(Settings settings, bool paused, CancellationToken token)
     {
         var adapters = WindowsNetwork.Discover(windows.Read());
+        var counters = WindowsNetwork.ReadAllByteCounters();
+        var now = DateTimeOffset.UtcNow;
+        var trafficByAdapter = new Dictionary<string, TrafficSnapshot>(StringComparer.Ordinal);
+        foreach (var adapter in adapters.Where(a => a.Physical))
+        {
+            if (counters.TryGetValue(adapter.Id, out var c))
+                trafficByAdapter[adapter.Id] = trafficTracker.Update(adapter.Id, c.Rx, c.Tx, now);
+        }
         foreach (var id in history.Keys.Where(id => !adapters.Any(adapter => adapter.Id == id && adapter.Eligible)).ToArray())
             history.Remove(id);
         var route = Preferred(settings, adapters);
         var finished = await Task.WhenAll(adapters.Where(adapter => adapter.Physical)
-            .Select(adapter => Sample(adapter, settings, paused, token))).ConfigureAwait(false);
+            .Select(adapter => Sample(adapter, settings, paused, trafficByAdapter.GetValueOrDefault(adapter.Id), token))).ConfigureAwait(false);
         var priorities = settings.Priority;
         return new(finished.OrderBy(item =>
         {
@@ -53,11 +63,11 @@ internal sealed class Monitoring(WindowsNetwork windows) : IDisposable
             route.Active, route.Message, route.Paths, route.Overlay, route.OverlayManaged);
     }
 
-    private Task<Readout> Sample(Adapter adapter, Settings settings, bool paused, CancellationToken token)
+    private Task<Readout> Sample(Adapter adapter, Settings settings, bool paused, TrafficSnapshot? traffic, CancellationToken token)
     {
         var options = settings.Adapters.GetValueOrDefault(adapter.Id) ?? new();
         if (paused || !adapter.Eligible || options.Excluded)
-            return Task.FromResult(new Readout(adapter, null, [], []));
+            return Task.FromResult(new Readout(adapter, null, [], [], traffic));
         var topology = string.Join('|', adapter.Addresses.Select(address => address.ToString())
             .Concat(adapter.Routes.Select(route => route.Key.Gateway)).Order(StringComparer.Ordinal));
         if (!history.TryGetValue(adapter.Id, out var track) || topology != track.Topology)
@@ -67,15 +77,16 @@ internal sealed class Monitoring(WindowsNetwork windows) : IDisposable
             var initialLastSpeed = DateTimeOffset.UtcNow.AddSeconds(-settings.SpeedIntervalSeconds + staggerSeconds);
             history[adapter.Id] = track = new(adapter.Id, topology, initialLastSpeed);
         }
-        return SampleActive(adapter, settings, options, track, token);
+        return SampleActive(adapter, settings, options, track, traffic, token);
     }
 
     private async Task<Readout> SampleActive(Adapter adapter, Settings settings, AdapterSettings options, Track track,
-        CancellationToken token)
+        TrafficSnapshot? traffic, CancellationToken token)
     {
         var outcome = await Probes.HealthDetailed(adapter, settings, token).ConfigureAwait(false);
         var sample = outcome.Cycle;
-        var speedEnabled = settings.SpeedEnabled && !options.DisableSpeed;
+        var capStatus = DataCapEvaluator.Evaluate(traffic?.SessionTotalBytes ?? 0, options.DataCapMb);
+        var speedEnabled = settings.SpeedEnabled && !options.DisableSpeed && capStatus.State != DataCapState.Exceeded;
         if (!speedEnabled) track.Speed = null;
         if (track.Pending is { IsCompleted: true } pending)
         {
@@ -95,7 +106,7 @@ internal sealed class Monitoring(WindowsNetwork windows) : IDisposable
         track.Latencies.Enqueue(sample.Https > 0 && sample.RoundTrips.Length > 0 ? sample.RoundTrips.Average() : null);
         while (track.Latencies.Count > SparklineCapacity) track.Latencies.Dequeue();
 
-        return new(adapter, quality, outcome.Endpoints, track.Latencies.ToArray());
+        return new(adapter, quality, outcome.Endpoints, track.Latencies.ToArray(), traffic);
     }
 
     internal async Task<double?> RunSpeedCheckNow(Adapter adapter, Settings settings, bool ipv4, bool ipv6, CancellationToken token)

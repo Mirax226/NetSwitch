@@ -19,6 +19,10 @@ internal sealed class Dashboard : Form
     private readonly Dictionary<string, Icon> indicators;
     private readonly Icon? appIcon;
     private TrayFlyout? flyout;
+    private MiniWidget? miniWidget;
+    private readonly HashSet<string> capNotified = new(StringComparer.Ordinal);
+    private bool showMiniWidget;
+    private int? savedWidgetX, savedWidgetY;
 
     private readonly BrandBadge brandBadge = new();
     private readonly Label heading = new() { AutoSize = true, Text = "NetSwitch" };
@@ -76,6 +80,8 @@ internal sealed class Dashboard : Form
 
     private ToolStripMenuItem trayActive = null!;
     private ToolStripMenuItem traySwitchTo = null!;
+    private ToolStripMenuItem trayNextBest = null!;
+    private ToolStripMenuItem trayWidget = null!;
     private ToolStripMenuItem trayToggle = null!;
     private readonly Dictionary<Mode, ToolStripMenuItem> trayModes = [];
     private readonly List<SwitchEvent> events;
@@ -174,6 +180,8 @@ internal sealed class Dashboard : Form
             case Keys.Control | Keys.D: ShowDiagnostics(Selected()?.Adapter.Id); return true;
             case Keys.Control | Keys.H: ShowHistory(); return true;
             case Keys.Control | Keys.Oemcomma: EditSettings(); return true;
+            case Keys.Control | Keys.N: SwitchNextBest(); return true;
+            case Keys.Control | Keys.M: ToggleMiniWidget(); return true;
             case Keys.Alt | Keys.Up: MovePriority(-1); return true;
             case Keys.Alt | Keys.Down: MovePriority(1); return true;
         }
@@ -198,6 +206,9 @@ internal sealed class Dashboard : Form
                     ClientSize = new Size(Math.Min(saved.Width, Math.Max(820, area.Width - 24)),
                         Math.Min(saved.Height, Math.Max(540, area.Height - 24)));
                     if (saved.Maximized) WindowState = FormWindowState.Maximized;
+                    showMiniWidget = saved.ShowMiniWidget;
+                    savedWidgetX = saved.WidgetX;
+                    savedWidgetY = saved.WidgetY;
                 }
             }
             catch { }
@@ -292,16 +303,17 @@ internal sealed class Dashboard : Form
         // Row 4: Connections Grid inside CardPanel
         foreach (var column in new (string Name, float Width, DataGridViewContentAlignment Align)[]
         {
-            ("Network", 175, DataGridViewContentAlignment.MiddleLeft),
-            ("Type", 96, DataGridViewContentAlignment.MiddleLeft),
-            ("Health", 88, DataGridViewContentAlignment.MiddleCenter),
-            ("Score", 68, DataGridViewContentAlignment.MiddleCenter),
-            ("Latency", 68, DataGridViewContentAlignment.MiddleRight),
-            ("Probe loss", 72, DataGridViewContentAlignment.MiddleRight),
-            ("Jitter", 60, DataGridViewContentAlignment.MiddleRight),
-            ("Speed", 72, DataGridViewContentAlignment.MiddleRight),
-            ("Priority", 54, DataGridViewContentAlignment.MiddleCenter),
-            ("Route", 80, DataGridViewContentAlignment.MiddleCenter)
+            ("Network", 168, DataGridViewContentAlignment.MiddleLeft),
+            ("Type", 88, DataGridViewContentAlignment.MiddleLeft),
+            ("Health", 82, DataGridViewContentAlignment.MiddleCenter),
+            ("Score", 62, DataGridViewContentAlignment.MiddleCenter),
+            ("Latency", 64, DataGridViewContentAlignment.MiddleRight),
+            ("Probe loss", 68, DataGridViewContentAlignment.MiddleRight),
+            ("Jitter", 56, DataGridViewContentAlignment.MiddleRight),
+            ("Speed", 66, DataGridViewContentAlignment.MiddleRight),
+            ("Traffic", 112, DataGridViewContentAlignment.MiddleRight),
+            ("Priority", 48, DataGridViewContentAlignment.MiddleCenter),
+            ("Route", 74, DataGridViewContentAlignment.MiddleCenter)
         })
         {
             var index = grid.Columns.Add(column.Name, column.Name);
@@ -327,12 +339,14 @@ internal sealed class Dashboard : Form
 
         gridMenu.Items.Add("Use Manually", null, (_, _) => Manual());
         gridMenu.Items.Add("Run Speed Test Now", null, (_, _) => RunSpeedNow());
+        gridMenu.Items.Add("Check Public IP", null, (_, _) => CheckSelectedPublicIp());
         gridMenu.Items.Add("Inspect & Diagnose", null, (_, _) => ShowDiagnostics(Selected()?.Adapter.Id));
         gridMenu.Items.Add(new ToolStripSeparator());
         gridMenu.Items.Add("Move Up in Priority", null, (_, _) => MovePriority(-1));
         gridMenu.Items.Add("Move Down in Priority", null, (_, _) => MovePriority(1));
         gridMenu.Items.Add(new ToolStripSeparator());
         gridMenu.Items.Add("Rename…", null, (_, _) => Rename());
+        gridMenu.Items.Add("Set Data Cap (MB)…", null, (_, _) => SetDataCap());
         gridMenu.Items.Add("Exclude / Include", null, (_, _) => ChangeAdapter(options => options with { Excluded = !options.Excluded }));
         gridMenu.Items.Add("Toggle Speed Test", null, (_, _) => ChangeAdapter(options => options with { DisableSpeed = !options.DisableSpeed }));
         grid.ContextMenuStrip = gridMenu;
@@ -388,6 +402,10 @@ internal sealed class Dashboard : Form
         traySwitchTo = new ToolStripMenuItem("Switch To");
         traySwitchTo.DropDownItems.Add(new ToolStripMenuItem("Waiting for scan…") { Enabled = false });
         menu.Items.Add(traySwitchTo);
+        trayNextBest = new ToolStripMenuItem("Switch to Next Best", null, (_, _) => SwitchNextBest()) { Enabled = false };
+        menu.Items.Add(trayNextBest);
+        trayWidget = new ToolStripMenuItem("Floating Mini Widget", null, (_, _) => ToggleMiniWidget()) { Checked = showMiniWidget };
+        menu.Items.Add(trayWidget);
         menu.Items.Add(new ToolStripSeparator());
         foreach (var mode in Enum.GetValues<Mode>())
         {
@@ -409,6 +427,7 @@ internal sealed class Dashboard : Form
         tray.DoubleClick += (_, _) => { flyout?.HideImmediate(); Open(); };
 
         ApplyMetricsForDpi();
+        if (showMiniWidget && soak is null) SetMiniWidgetVisible(true);
     }
 
     private TrayFlyout EnsureFlyout()
@@ -662,6 +681,9 @@ internal sealed class Dashboard : Form
             var health = excluded ? "Excluded" : paused ? "Paused" : !adapter.Up ? "Offline" :
                 quality?.Status.ToString() ?? "Unknown";
 
+            var trafficCell = item.Traffic is { } tr
+                ? $"↓ {TrafficFormat.Rate(tr.RxBytesPerSec)} · ↑ {TrafficFormat.Rate(tr.TxBytesPerSec)}"
+                : "—";
             var row = grid.Rows[index];
             row.Cells[0].Value = DisplayName(adapter);
             row.Cells[1].Value = adapter.Kind;
@@ -671,8 +693,9 @@ internal sealed class Dashboard : Form
             row.Cells[5].Value = Metric(quality?.Loss, "%");
             row.Cells[6].Value = Metric(quality?.Jitter, "ms");
             row.Cells[7].Value = speedDisabled ? "Off" : Metric(quality?.Mbps, "Mb/s");
-            row.Cells[8].Value = index + 1;
-            row.Cells[9].Value = route;
+            row.Cells[8].Value = trafficCell;
+            row.Cells[9].Value = index + 1;
+            row.Cells[10].Value = route;
             row.Tag = item;
             if (!sameOrder && selectedId == adapter.Id) row.Selected = true;
         }
@@ -794,8 +817,9 @@ internal sealed class Dashboard : Form
             quality?.Latency is { } lat && lat >= settings.PoorLatencyMs ? palette.Warning : palette.Accent);
 
         var activeSpeedOff = active is not null && (!settings.SpeedEnabled || Options(active.Adapter.Id).DisableSpeed);
+        var sessionVol = active?.Traffic is { } tr ? $"  •  Used: {TrafficFormat.Volume(tr.SessionTotalBytes)}" : "";
         throughputCard.SetData(activeSpeedOff ? "Off" : Metric(quality?.Mbps, "Mb/s"),
-            $"Probe loss: {Metric(quality?.Loss, "%")}  •  HTTPS: {ShortBool(quality?.Https)}",
+            $"Loss: {Metric(quality?.Loss, "%")}  •  HTTPS: {ShortBool(quality?.Https)}{sessionVol}",
             quality?.Loss is { } loss && loss >= settings.PoorLossPercent ? palette.Danger : palette.Success);
 
         // Header status pills
@@ -812,6 +836,30 @@ internal sealed class Dashboard : Form
         }
         else overlayPill.Visible = false;
 
+        // Data cap check across adapters
+        (Readout Item, DataCapStatus Status)? capAlert = null;
+        if (snapshot is not null)
+        {
+            foreach (var n in snapshot.Networks)
+            {
+                var cap = Options(n.Adapter.Id).DataCapMb;
+                if (cap is not > 0 || n.Traffic is null) continue;
+                var eval = DataCapEvaluator.Evaluate(n.Traffic.SessionTotalBytes, cap);
+                if (eval.State is DataCapState.Warning or DataCapState.Exceeded)
+                {
+                    capAlert ??= (n, eval);
+                    var notifyKey = $"{n.Adapter.Id}:{eval.State}";
+                    if (soak is null && capNotified.Add(notifyKey))
+                    {
+                        var titleMsg = eval.State == DataCapState.Exceeded
+                            ? $"{DisplayName(n.Adapter)} exceeded its {cap:0.#} MB session cap (speed tests paused)."
+                            : $"{DisplayName(n.Adapter)} reached {eval.PercentUsed:0}% of its {cap:0.#} MB session cap.";
+                        tray.ShowBalloonTip(4000, "NetSwitch Data Cap", titleMsg, ToolTipIcon.Warning);
+                    }
+                }
+            }
+        }
+
         // Contextual Alert Banner
         var managedTested = snapshot?.Networks.Where(n => n.Adapter.Eligible && !Excluded(n.Adapter.Id) && n.Quality is not null).ToArray() ?? [];
         if (routing.RecoveryPending && !armed)
@@ -820,6 +868,10 @@ internal sealed class Dashboard : Form
             alertBanner.ShowAlert(AlertSeverity.Danger, "All eligible physical connections are currently offline.", "Diagnostics", () => ShowDiagnostics(Selected()?.Adapter.Id));
         else if (snapshot is { Overlay: true, OverlayManaged: false })
             alertBanner.ShowAlert(AlertSeverity.Warning, "An unmanaged VPN or overlay route has precedence. Switching is paused until resolved.", "Diagnostics", () => ShowDiagnostics(Selected()?.Adapter.Id));
+        else if (capAlert is { } ca)
+            alertBanner.ShowAlert(ca.Status.State == DataCapState.Exceeded ? AlertSeverity.Danger : AlertSeverity.Warning,
+                $"{DisplayName(ca.Item.Adapter)}: {ca.Status.UsedMb:0.#} / {ca.Status.CapMb:0.#} MB used ({ca.Status.PercentUsed:0}%).",
+                "Next Best", SwitchNextBest);
         else
             alertBanner.Clear();
 
@@ -847,6 +899,10 @@ internal sealed class Dashboard : Form
         if (tray.Text != safeTip) tray.Text = safeTip;
         if (flyout is { IsDisposed: false, Visible: true })
             flyout.UpdateState(snapshot, settings.Mode, armed, paused, routing.RecoveryPending);
+        if (miniWidget is { IsDisposed: false, Visible: true })
+            miniWidget.UpdateDisplay(name, quality?.Status, paused, quality?.Latency, active?.Traffic);
+        trayNextBest.Enabled = armed && !paused && !busy && snapshot is not null;
+        trayWidget.Checked = showMiniWidget;
     }
 
     private Color HealthColor(Health? statusValue, bool isPaused) =>
@@ -961,7 +1017,7 @@ internal sealed class Dashboard : Form
             return;
         }
 
-        if (e.ColumnIndex == 9)
+        if (e.ColumnIndex == 10)
         {
             FillRowBg();
             var label = e.FormattedValue?.ToString() ?? "Standby";
@@ -1018,6 +1074,98 @@ internal sealed class Dashboard : Form
         snapshot = snapshot with { Networks = priorities.Where(lookup.ContainsKey).Select(id => lookup[id]).ToArray() };
         Save();
         Render();
+    }
+
+    private void SetDataCap()
+    {
+        if (Selected() is not { } item) return;
+        var current = Options(item.Adapter.Id).DataCapMb;
+        var answer = PromptText($"Session Data Cap (MB) for {DisplayName(item.Adapter)} — leave empty or 0 for unlimited",
+            current is > 0 ? current.Value.ToString("0.#") : "");
+        if (answer is null) return;
+        var trimmed = answer.Trim();
+        if (trimmed.Length == 0 || trimmed == "0")
+        {
+            ChangeAdapter(options => options with { DataCapMb = null });
+            status = $"Removed data cap for {DisplayName(item.Adapter)}.";
+            return;
+        }
+        if (!double.TryParse(trimmed, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var mb) ||
+            !double.IsFinite(mb) || mb is < 1 or > 1_000_000)
+        {
+            status = "Enter a valid data cap in MB (e.g. 500 or 2048), or 0 to clear.";
+            return;
+        }
+        ChangeAdapter(options => options with { DataCapMb = mb });
+        status = $"Set session data cap for {DisplayName(item.Adapter)} to {mb:0.#} MB.";
+    }
+
+    private async void CheckSelectedPublicIp()
+    {
+        try
+        {
+            if (Selected() is not { } item) return;
+            var name = DisplayName(item.Adapter);
+            status = $"Checking public exit IP for {name}…";
+            DrawSummary();
+            var directTask = item.Adapter.Eligible
+                ? Probes.CheckPublicIp(item.Adapter, settings.DeepCopy(), CancellationToken.None)
+                : Task.FromResult<PublicIpInfo?>(null);
+            var systemTask = Probes.CheckPublicIp(null, settings.DeepCopy(), CancellationToken.None);
+            await Task.WhenAll(directTask, systemTask);
+            var direct = await directTask;
+            var sys = await systemTask;
+            var dStr = direct is null ? "Unavailable" : $"{direct.Ip} ({direct.Country} / {direct.Colo})";
+            var sStr = sys is null ? "Unavailable" : $"{sys.Ip} ({sys.Country} / {sys.Colo})";
+            status = $"Direct ({name}): {dStr}  |  System/Proxy: {sStr}";
+            DrawSummary();
+        }
+        catch (Exception error) { status = $"Public IP check failed: {error.Message}"; }
+    }
+
+    private async void SwitchNextBest()
+    {
+        try
+        {
+            if (busy || paused || snapshot is null) return;
+            if (!armed) { status = "Enable switching before cycling to the next best connection."; DrawSummary(); return; }
+            var states = snapshot.Networks.Where(item => !Excluded(item.Adapter.Id) && item.Adapter.Eligible)
+                .Select(item => item.Quality?.State ?? new NetworkState(item.Adapter.Id, null, 0, 1, 0, 0, false)).ToArray();
+            var targetId = policy.ChooseNextBest(states, snapshot.Active);
+            if (targetId is null) { status = "No other healthy backup connection is available."; DrawSummary(); return; }
+            manualSwitch = SwitchTo(targetId, "Next best switch", notify: settings.NotifyOnSwitch);
+            if (await manualSwitch)
+            {
+                if (settings.Mode == Mode.Manual) { settings.ManualAdapterId = targetId; Save(); }
+                next = DateTimeOffset.UtcNow.AddSeconds(Math.Max(settings.IntervalSeconds, 8));
+            }
+        }
+        catch (Exception error) { status = error.Message; }
+    }
+
+    private void ToggleMiniWidget() => SetMiniWidgetVisible(!showMiniWidget);
+
+    private void SetMiniWidgetVisible(bool visible)
+    {
+        showMiniWidget = visible;
+        trayWidget.Checked = visible;
+        if (visible)
+        {
+            if (miniWidget is null || miniWidget.IsDisposed)
+            {
+                miniWidget = new MiniWidget(Open, SwitchNextBest, () => SetMiniWidgetVisible(false));
+                miniWidget.ApplyTheme(palette);
+                miniWidget.PlaceAt(savedWidgetX, savedWidgetY);
+            }
+            miniWidget.Show();
+            DrawSummary();
+        }
+        else if (miniWidget is { IsDisposed: false })
+        {
+            savedWidgetX = miniWidget.Left;
+            savedWidgetY = miniWidget.Top;
+            miniWidget.Hide();
+        }
     }
 
     private void Rename()
@@ -1361,6 +1509,7 @@ internal sealed class Dashboard : Form
         if (tray.ContextMenuStrip is not null) ThemePalette.StyleMenu(tray.ContextMenuStrip, palette);
         ThemePalette.StyleMenu(gridMenu, palette);
         if (flyout is { IsDisposed: false }) flyout.ApplyTheme(palette);
+        if (miniWidget is { IsDisposed: false }) miniWidget.ApplyTheme(palette);
 
         DrawSummary();
         Invalidate(true);
@@ -1457,7 +1606,9 @@ internal sealed class Dashboard : Form
             try
             {
                 var size = WindowState == FormWindowState.Normal ? ClientSize : RestoreBounds.Size;
-                JsonFile.Write(Preferences.UiState, new UiStateData(size.Width, size.Height, WindowState == FormWindowState.Maximized));
+                var wx = miniWidget is { IsDisposed: false } ? miniWidget.Left : savedWidgetX;
+                var wy = miniWidget is { IsDisposed: false } ? miniWidget.Top : savedWidgetY;
+                JsonFile.Write(Preferences.UiState, new UiStateData(size.Width, size.Height, WindowState == FormWindowState.Maximized, showMiniWidget, wx, wy));
             }
             catch { }
         }
@@ -1466,6 +1617,7 @@ internal sealed class Dashboard : Form
         monitor.Dispose();
         tips.Dispose();
         flyout?.Dispose();
+        miniWidget?.Dispose();
         tray.Visible = false;
         tray.ContextMenuStrip?.Dispose();
         tray.Dispose();

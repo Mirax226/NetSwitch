@@ -93,6 +93,46 @@ internal static class Probes
         }
     }
 
+    internal static async Task<PublicIpInfo?> CheckPublicIp(Adapter? pinnedAdapter, Settings settings, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(Math.Max(4500, settings.TimeoutMs));
+        try
+        {
+            var traceTarget = settings.Targets.FirstOrDefault(t => t.Url.Contains("cdn-cgi/trace", StringComparison.OrdinalIgnoreCase))
+                ?? new ProbeTarget("https://www.cloudflare.com/cdn-cgi/trace", "104.16.124.96", "2606:4700::6810:7c60", "", "");
+            if (pinnedAdapter is not null)
+            {
+                var endpoint = Make(traceTarget.Url, traceTarget.IPv4, "") ?? Make(traceTarget.Url, traceTarget.IPv6, "");
+                if (endpoint is null) return null;
+                using var handler = Client(pinnedAdapter, endpoint, pin: true);
+                using var client = new HttpClient(handler);
+                using var req = new HttpRequestMessage(HttpMethod.Get, endpoint.Uri);
+                req.Headers.ConnectionClose = true;
+                using var resp = await client.SendAsync(req, limit.Token).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) return null;
+                var body = await resp.Content.ReadAsStringAsync(limit.Token).ConfigureAwait(false);
+                return TraceParser.Parse(body);
+            }
+            else
+            {
+                using var handler = new SocketsHttpHandler
+                {
+                    UseProxy = true, UseCookies = false, AllowAutoRedirect = true,
+                    PooledConnectionLifetime = TimeSpan.Zero, MaxConnectionsPerServer = 1
+                };
+                using var client = new HttpClient(handler);
+                using var req = new HttpRequestMessage(HttpMethod.Get, traceTarget.Url);
+                req.Headers.ConnectionClose = true;
+                using var resp = await client.SendAsync(req, limit.Token).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode) return null;
+                var body = await resp.Content.ReadAsStringAsync(limit.Token).ConfigureAwait(false);
+                return TraceParser.Parse(body);
+            }
+        }
+        catch (Exception error) when (ProbeFailure(error)) { return null; }
+    }
+
     internal static async Task<double?> Speed(Adapter adapter, Settings settings, bool ipv4, bool ipv6, CancellationToken token)
     {
         var url = settings.SpeedUrl.Replace("{bytes}", settings.SpeedBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));

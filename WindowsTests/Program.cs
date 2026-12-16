@@ -32,7 +32,8 @@ internal static class Program
             ("Windows settings dialog validates and stages changes", SettingsDialog),
             ("Windows diagnostics and history dialogs initialize in dark and light themes", Dialogs),
             ("Portable settings export strips device mappings and import preserves local adapters", PortableConfig),
-            ("Windows 11 TrayFlyout initializes and renders in dark and light themes", TrayFlyoutTest)
+            ("Windows 11 TrayFlyout initializes and renders in dark and light themes", TrayFlyoutTest),
+            ("Floating MiniWidget initializes and renders live traffic in dark and light themes", MiniWidgetTest)
         };
         var errors = 0;
         var blocked = 0;
@@ -238,7 +239,10 @@ internal static class Program
         Require(dark.GetBrightness() < 0.3 && form.BackColor.GetBrightness() > 0.7,
             "The dashboard did not apply both appearance modes.");
         var table = Descendants(form).OfType<DataGridView>().Single();
-        Require(table.Columns.Contains("Probe loss") && table.Columns.Contains("Route"), "Required dashboard columns are missing.");
+        Require(table.Columns.Contains("Probe loss") && table.Columns.Contains("Route") && table.Columns.Contains("Traffic"),
+            "Required dashboard columns are missing.");
+        Require(labels.Contains("Switch to Next Best") && labels.Contains("Floating Mini Widget"),
+            "Tray menu is missing Next Best or Floating Widget items.");
 
         var captureDir = Environment.GetEnvironmentVariable("NETSWITCH_CAPTURE_DIR");
         if (!string.IsNullOrWhiteSpace(captureDir))
@@ -271,11 +275,13 @@ internal static class Program
         var q4 = new Quality(new("44444444-4444-4444-4444-444444444444", null, 0, 3, 0, 0), Health.Offline, null, 100, null, null, false, false, false, false);
 
         double?[] hist1 = [34, 31, 29, 32, 27, 26, 30, 28, 25, 29, 27, 28, 31, 26, 28];
+        var t1 = new TrafficSnapshot(2_450_000, 310_000, 148_000_000, 24_000_000);
+        var t2 = new TrafficSnapshot(14_200, 3_100, 12_000_000, 2_000_000);
         var readouts = Array.CreateInstance(readoutType, 4);
-        readouts.SetValue(Activator.CreateInstance(readoutType, a1, q1, Array.Empty<ProbeEndpointSnapshot>(), hist1), 0);
-        readouts.SetValue(Activator.CreateInstance(readoutType, a2, q2, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 70, 75, 74 }), 1);
-        readouts.SetValue(Activator.CreateInstance(readoutType, a3, q3, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 410, 440, 435 }), 2);
-        readouts.SetValue(Activator.CreateInstance(readoutType, a4, q4, Array.Empty<ProbeEndpointSnapshot>(), Array.Empty<double?>()), 3);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a1, q1, Array.Empty<ProbeEndpointSnapshot>(), hist1, t1), 0);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a2, q2, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 70, 75, 74 }, t2), 1);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a3, q3, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 410, 440, 435 }, null), 2);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a4, q4, Array.Empty<ProbeEndpointSnapshot>(), Array.Empty<double?>(), null), 3);
 
         var preferred = new Dictionary<int, uint[]> { [2] = [38] };
         var snap = Activator.CreateInstance(snapshotType, readouts, "11111111-1111-1111-1111-111111111111",
@@ -448,10 +454,11 @@ internal static class Program
         var q3 = new Quality(new("33333333-3333-3333-3333-333333333333", 52, 0, 0, 2, 6), Health.Poor, 435.0, 33.3, 48.2, 1.2, false, true, true, false);
 
         double?[] hist1 = [34, 31, 29, 32, 27, 26, 30, 28, 25, 29, 27, 28, 31, 26, 28];
+        var t1 = new TrafficSnapshot(2_450_000, 310_000, 148_000_000, 24_000_000);
         var readouts = Array.CreateInstance(readoutType, 3);
-        readouts.SetValue(Activator.CreateInstance(readoutType, a1, q1, Array.Empty<ProbeEndpointSnapshot>(), hist1), 0);
-        readouts.SetValue(Activator.CreateInstance(readoutType, a2, q2, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 70, 75, 74 }), 1);
-        readouts.SetValue(Activator.CreateInstance(readoutType, a3, q3, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 410, 440, 435 }), 2);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a1, q1, Array.Empty<ProbeEndpointSnapshot>(), hist1, t1), 0);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a2, q2, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 70, 75, 74 }, null), 1);
+        readouts.SetValue(Activator.CreateInstance(readoutType, a3, q3, Array.Empty<ProbeEndpointSnapshot>(), new double?[] { 410, 440, 435 }, null), 2);
 
         var preferred = new Dictionary<int, uint[]> { [2] = [38] };
         var snap = Activator.CreateInstance(snapshotType, readouts, "11111111-1111-1111-1111-111111111111",
@@ -494,6 +501,34 @@ internal static class Program
     {
         var prop = typeof(T).GetProperty("NetworkName") ?? typeof(T).GetProperty("Name");
         return prop?.GetValue(adapter)?.ToString() ?? "Adapter";
+    }
+
+    private static void MiniWidgetTest()
+    {
+        var widgetType = Type("MiniWidget");
+        var themePaletteType = Type("ThemePalette");
+        Action noop = () => { };
+        using var widget = (Form)Activator.CreateInstance(widgetType, Internal, null, [noop, noop, noop], null)!;
+        _ = widget.Handle;
+        var applyTheme = widgetType.GetMethod("ApplyTheme", Internal)!;
+        var updateDisplay = widgetType.GetMethod("UpdateDisplay", Internal)!;
+        var forMethod = themePaletteType.GetMethod("For", Internal)!;
+        var traffic = new TrafficSnapshot(2_450_000, 310_000, 148_000_000, 24_000_000);
+        var captureDir = Environment.GetEnvironmentVariable("NETSWITCH_CAPTURE_DIR");
+
+        foreach (var dark in new[] { true, false })
+        {
+            applyTheme.Invoke(widget, [forMethod.Invoke(null, [dark])]);
+            updateDisplay.Invoke(widget, ["Office Fiber", Health.Excellent, false, 28.4, traffic]);
+            if (!string.IsNullOrWhiteSpace(captureDir))
+            {
+                Directory.CreateDirectory(captureDir);
+                widget.Location = new Point(-32000, -32000);
+                widget.Show();
+                SaveFormShot(widget, Path.Combine(captureDir, dark ? "mini-widget-dark.png" : "mini-widget-light.png"));
+                widget.Hide();
+            }
+        }
     }
 
     private static Type Type(string name) => App.GetType($"NetSwitch.{name}", throwOnError: true)!;

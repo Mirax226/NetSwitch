@@ -323,6 +323,69 @@ internal static class AdditionalCases
                 [adapters[0] with { Probes = [] }], "a", false, false, "OK", false, [], now), out _);
             Require(clean is null);
         });
+        yield return ("TrafficTracker calculates rates, accumulates session totals, and handles counter resets", () =>
+        {
+            var tracker = new TrafficTracker();
+            var t0 = DateTimeOffset.UtcNow;
+            var s0 = tracker.Update("a", 1_000_000, 500_000, t0);
+            Require(s0.RxBytesPerSec == 0 && s0.SessionTotalBytes == 0);
+
+            var s1 = tracker.Update("a", 3_000_000, 1_000_000, t0.AddSeconds(2));
+            Require(Math.Abs(s1.RxBytesPerSec - 1_000_000) < 1 && Math.Abs(s1.TxBytesPerSec - 250_000) < 1);
+            Require(s1.SessionRxBytes == 2_000_000 && s1.SessionTxBytes == 500_000 && s1.SessionTotalBytes == 2_500_000);
+
+            // Simulate OS counter reset after adapter reconnect (new counters smaller than previous)
+            var s2 = tracker.Update("a", 100, 50, t0.AddSeconds(4));
+            Require(s2.RxBytesPerSec == 0 && s2.TxBytesPerSec == 0 && s2.SessionTotalBytes == 2_500_000);
+        });
+        yield return ("TrafficFormat formats byte rates and volumes across units", () =>
+        {
+            Require(TrafficFormat.Rate(0) == "0 B/s");
+            Require(TrafficFormat.Rate(512) == "512 B/s");
+            Require(TrafficFormat.Rate(2048) == "2 KB/s");
+            Require(TrafficFormat.Rate(2.5 * 1024 * 1024).Contains("MB/s", StringComparison.Ordinal));
+            Require(TrafficFormat.Volume(0) == "0 KB");
+            Require(TrafficFormat.Volume(512 * 1024).Contains("KB", StringComparison.Ordinal));
+            Require(TrafficFormat.Volume(50L * 1024 * 1024).Contains("MB", StringComparison.Ordinal));
+            Require(TrafficFormat.Volume(2L * 1024 * 1024 * 1024).Contains("GB", StringComparison.Ordinal));
+        });
+        yield return ("DataCapEvaluator classifies unlimited, normal, warning, and exceeded states", () =>
+        {
+            Require(DataCapEvaluator.Evaluate(500L * 1024 * 1024, null).State == DataCapState.Unlimited);
+            Require(DataCapEvaluator.Evaluate(50L * 1024 * 1024, 100).State == DataCapState.Normal);
+            var warn = DataCapEvaluator.Evaluate(85L * 1024 * 1024, 100);
+            Require(warn.State == DataCapState.Warning && warn.PercentUsed >= 85);
+            var over = DataCapEvaluator.Evaluate(120L * 1024 * 1024, 100);
+            Require(over.State == DataCapState.Exceeded && over.PercentUsed >= 120);
+        });
+        yield return ("TraceParser extracts IP, country, and edge colo safely", () =>
+        {
+            var parsed = TraceParser.Parse("fl=29f12\nh=www.cloudflare.com\nip=198.51.100.42\nloc=DE\ncolo=FRA\n");
+            Require(parsed is { Ip: "198.51.100.42", Country: "DE", Colo: "FRA" });
+            Require(TraceParser.Parse("") is null);
+            Require(TraceParser.Parse("no-ip-field=true") is null);
+        });
+        yield return ("CsvExport formats and escapes switch history per RFC-4180", () =>
+        {
+            var now = new DateTimeOffset(2026, 12, 17, 10, 30, 0, TimeSpan.Zero);
+            var csv = CsvExport.FormatSwitchHistory([new SwitchRecord(now, "Home, \"Fiber\"", "Switched — Higher score (+18)")]);
+            Require(csv.StartsWith("Timestamp,Connection,Outcome", StringComparison.Ordinal));
+            Require(csv.Contains("\"Home, \"\"Fiber\"\"\"", StringComparison.Ordinal));
+            Require(csv.Contains("Switched — Higher score (+18)", StringComparison.Ordinal));
+        });
+        yield return ("SwitchPolicy.ChooseNextBest selects highest-scoring healthy alternative", () =>
+        {
+            var policy = new SwitchPolicy();
+            var states = new[]
+            {
+                new NetworkState("a", 95, 6, 0, 0, 6),
+                new NetworkState("b", 72, 4, 0, 0, 4),
+                new NetworkState("c", 88, 5, 0, 0, 5),
+                new NetworkState("d", 99, 0, 2, 0, 2) // failing — must be ignored
+            };
+            Require(policy.ChooseNextBest(states, "a") == "c");
+            Require(policy.ChooseNextBest([states[0], states[3]], "a") is null);
+        });
     }
 
     private static void Switch(RouteMemory table, string path, string target) =>

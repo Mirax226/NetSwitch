@@ -78,6 +78,22 @@ internal sealed class WindowsNetwork : IRouteStore
             !ip.IsIPv4MappedToIPv6 &&
             (ip.GetAddressBytes()[0] & 0xe0) == 0x20);
 
+    internal static Dictionary<string, (long Rx, long Tx)> ReadAllByteCounters()
+    {
+        var result = new Dictionary<string, (long Rx, long Tx)>(StringComparer.Ordinal);
+        foreach (var iface in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (!Guid.TryParse(iface.Id, out var guid)) continue;
+            try
+            {
+                var stats = iface.GetIPStatistics();
+                result[guid.ToString("D")] = (stats.BytesReceived, stats.BytesSent);
+            }
+            catch (Exception error) when (error is NetworkInformationException or PlatformNotSupportedException) { }
+        }
+        return result;
+    }
+
     public IReadOnlyList<DefaultRoute> Read()
     {
         const uint ErrorNotFound = 1168;

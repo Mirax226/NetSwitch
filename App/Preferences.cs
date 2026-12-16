@@ -5,7 +5,7 @@ using NetSwitch.Core;
 
 namespace NetSwitch;
 
-internal sealed record UiStateData(int Width, int Height, bool Maximized);
+internal sealed record UiStateData(int Width, int Height, bool Maximized, bool ShowMiniWidget = false, int? WidgetX = null, int? WidgetY = null);
 
 internal static class Preferences
 {

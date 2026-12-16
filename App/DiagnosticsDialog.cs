@@ -28,6 +28,7 @@ internal sealed class DiagnosticsDialog : Form
     private readonly SmoothGrid probesGrid = new() { Dock = DockStyle.Fill };
     private readonly SmoothGrid routesGrid = new() { Dock = DockStyle.Fill };
     private readonly RoundedButton runCheckButton = new() { Text = "Run Fresh Check", Variant = ButtonVariant.Primary };
+    private readonly RoundedButton publicIpButton = new() { Text = "Check Public IP" };
     private readonly Label footerStatus = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
 
     private MonitorSnapshot? currentSnapshot;
@@ -208,12 +209,13 @@ internal sealed class DiagnosticsDialog : Form
 
         var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, Margin = new(0) };
         runCheckButton.Click += async (_, _) => await RunFreshCheck();
+        publicIpButton.Click += async (_, _) => await CheckPublicIps();
         var copyButton = new RoundedButton { Text = "Copy Report" };
         copyButton.Click += (_, _) => CopyReport();
         var exportButton = new RoundedButton { Text = "Export JSON…" };
         exportButton.Click += (_, _) => ExportJson();
         var closeButton = new RoundedButton { Text = "Close", DialogResult = DialogResult.OK };
-        foreach (var btn in new[] { runCheckButton, copyButton, exportButton, closeButton })
+        foreach (var btn in new[] { runCheckButton, publicIpButton, copyButton, exportButton, closeButton })
         {
             btn.ApplyTheme(palette);
             btn.Margin = new(6, 0, 0, 0);
@@ -380,9 +382,12 @@ internal sealed class DiagnosticsDialog : Form
         var ips = a.Addresses.Length == 0 ? "None" : string.Join(", ", a.Addresses.Select(ip => ip.ToString()));
         var dns = a.DnsServers.Length == 0 ? "None" : string.Join(", ", a.DnsServers.Select(ip => ip.ToString()));
         var speedSetting = settings.SpeedEnabled && !(settings.Adapters.GetValueOrDefault(a.Id)?.DisableSpeed ?? false) ? "Enabled" : "Disabled";
-        var streak = q is null ? "—" : $"Samples: {q.State.Samples}  •  Healthy streak: {q.State.Healthy}  •  Poor: {q.State.Poor}  •  Failures: {q.State.Failures}";
+        var streak = q is null ? "—" : $"Samples: {q.State.Samples}  •  Healthy: {q.State.Healthy}  •  Poor: {q.State.Poor}  •  Fail: {q.State.Failures}";
+        var trafficStr = item.Traffic is null ? "" : $"  •  Session: {TrafficFormat.Volume(item.Traffic.SessionTotalBytes)}";
+        var cap = settings.Adapters.GetValueOrDefault(a.Id)?.DataCapMb;
+        var capStr = cap is > 0 ? $" / {cap:0.#} MB cap" : "";
         adapterSummary.Text =
-            $"Interface: {a.Name}  •  Index #{a.Index}  •  Link: {(a.Up ? "Up" : "Down")}  •  DNS: {YesNo(q?.Dns)}  •  HTTPS: {YesNo(q?.Https)} (v4:{YesNo(q?.IPv4)} / v6:{YesNo(q?.IPv6)})  •  Speed: {speedSetting}\r\n" +
+            $"Interface: {a.Name}  •  Index #{a.Index}  •  Link: {(a.Up ? "Up" : "Down")}  •  DNS: {YesNo(q?.Dns)}  •  HTTPS: {YesNo(q?.Https)} (v4:{YesNo(q?.IPv4)} / v6:{YesNo(q?.IPv6)})  •  Speed: {speedSetting}{trafficStr}{capStr}\r\n" +
             $"{streak}   |   IPs: {ips}   |   DNS: {dns}";
 
         foreach (var probe in item.Probes)
@@ -400,6 +405,30 @@ internal sealed class DiagnosticsDialog : Form
         probesGrid.EmptyMessage = !a.Eligible
             ? "Adapter is disconnected or has no default route."
             : "No probe results yet. Click Run Fresh Check.";
+    }
+
+    private async Task CheckPublicIps()
+    {
+        publicIpButton.Enabled = false;
+        footerStatus.Text = "Checking direct and system/proxy public exit IP…";
+        try
+        {
+            var selectedAdapter = currentSnapshot is not null && adapterPicker.SelectedItem is AdapterChoice choice
+                ? currentSnapshot.Networks.FirstOrDefault(n => n.Adapter.Id == choice.Id)?.Adapter
+                : null;
+            var systemTask = Probes.CheckPublicIp(null, settings, CancellationToken.None);
+            var directTask = selectedAdapter is { Eligible: true }
+                ? Probes.CheckPublicIp(selectedAdapter, settings, CancellationToken.None)
+                : Task.FromResult<PublicIpInfo?>(null);
+            await Task.WhenAll(systemTask, directTask);
+            var sys = await systemTask;
+            var dir = await directTask;
+            var sysText = sys is null ? "Unavailable" : $"{sys.Ip} ({sys.Country} / {sys.Colo})";
+            var dirText = dir is null ? "Unavailable" : $"{dir.Ip} ({dir.Country} / {dir.Colo})";
+            footerStatus.Text = $"System/Proxy IP: {sysText}   |   Direct ({selectedAdapter?.Name ?? "—"}): {dirText}";
+        }
+        catch (Exception error) { footerStatus.Text = $"Public IP check failed: {error.Message}"; }
+        finally { publicIpButton.Enabled = true; }
     }
 
     private async Task RunFreshCheck()

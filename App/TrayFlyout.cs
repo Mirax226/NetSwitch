@@ -261,9 +261,9 @@ internal sealed class TrayFlyout : Form
             : $"{active.Adapter.Kind}  •  {(isPaused ? "Paused" : q?.Status.ToString() ?? "Unknown")}{overlayText}";
         var scoreStr = q?.State.Score?.ToString() ?? "—";
         var latStr = q?.Latency is { } ms ? $"{ms:0.#} ms" : "—";
-        var lossStr = q?.Loss is { } loss ? $"{loss:0.#}%" : "—";
-        var spdStr = q?.Mbps is { } mbps ? $"{mbps:0.#} Mb/s" : "—";
-        heroMetrics.Text = $"Score {scoreStr}  •  {latStr}  •  Loss {lossStr}  •  {spdStr}";
+        var trafficStr = active?.Traffic is { } tr ? $"↓ {TrafficFormat.Rate(tr.RxBytesPerSec)}  ↑ {TrafficFormat.Rate(tr.TxBytesPerSec)}" :
+            (q?.Mbps is { } mbps ? $"{mbps:0.#} Mb/s" : "—");
+        heroMetrics.Text = $"Score {scoreStr}  •  {latStr}  •  {trafficStr}";
         miniSparkline.SetSamples(active is null ? "" : displayName(active.Adapter), active?.LatencyHistory ?? []);
 
         var rows = snap?.Networks.Select(n => new ConnectionListControl.Item(

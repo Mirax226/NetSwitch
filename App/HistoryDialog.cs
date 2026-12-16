@@ -1,4 +1,5 @@
 using System.Text;
+using NetSwitch.Core;
 
 namespace NetSwitch;
 
@@ -77,6 +78,8 @@ internal sealed class HistoryDialog : Form
 
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new(0, 6, 0, 0) };
         var close = new RoundedButton { Text = "Close", DialogResult = DialogResult.OK };
+        var exportCsv = new RoundedButton { Text = "Export CSV…" };
+        exportCsv.Click += (_, _) => ExportCsv();
         var copy = new RoundedButton { Text = "Copy All" };
         copy.Click += (_, _) => CopyAll();
         var clear = new RoundedButton { Text = "Clear History", Variant = ButtonVariant.Danger, Enabled = onClear is not null && events.Count > 0 };
@@ -88,7 +91,7 @@ internal sealed class HistoryDialog : Form
             Populate();
             clear.Enabled = false;
         };
-        foreach (var btn in new[] { close, copy, clear })
+        foreach (var btn in new[] { close, exportCsv, copy, clear })
         {
             btn.ApplyTheme(palette);
             btn.Margin = new(8, 0, 0, 0);
@@ -124,6 +127,27 @@ internal sealed class HistoryDialog : Form
             isSwitch ? palette.SuccessSoft : palette.DangerSoft,
             isSwitch ? palette.Success : palette.Danger, leftAlign: true);
         e.Handled = true;
+    }
+
+    private void ExportCsv()
+    {
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Export Switch History CSV",
+            Filter = "CSV files (*.csv)|*.csv",
+            FileName = $"netswitch-history-{DateTime.Now:yyyyMMdd-HHmmss}.csv"
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            var csv = CsvExport.FormatSwitchHistory(events.AsEnumerable().Reverse()
+                .Select(item => new SwitchRecord(item.At, item.Connection, item.Outcome)));
+            File.WriteAllText(dialog.FileName, csv, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(this, error.Message, "Export CSV", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void CopyAll()

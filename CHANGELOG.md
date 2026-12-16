@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.4.0 — 2026-12-17
+
+### Practical New Features
+- **Live Real-Time Traffic & Bandwidth Monitor (`Core/Traffic.cs`)**: Displays per-adapter live `↓ Download / ↑ Upload` speeds in the main table, active session volume (`Used: MB/GB`) in KPI cards and Diagnostics, and live traffic in the Tray Flyout using zero-overhead OS interface byte counters.
+- **Per-Adapter Session Data Cap Guard (`DataCapMb`)**: Right-click any adapter → **Set Data Cap (MB)…** to track metered mobile/USB links; warns at 80% / 100% and automatically pauses periodic speed tests once exceeded.
+- **Public Exit IP & Country Inspector (`Check Public IP`)**: Compare both your **Direct physical adapter Public IP** and your **Active System / Proxy Public IP** (with country & Cloudflare edge colo) from Diagnostics or the grid right-click menu.
+- **Floating Mini Status Widget (`App/MiniWidget.cs`)**: Sleek, draggable, always-on-top glass desktop pill (`Ctrl+M` or Tray → **Floating Mini Widget**) showing live status dot, active connection, latency, and `↓ / ↑` traffic with position persistence.
+- **One-Click Switch to Next Best (`Ctrl+N`) & CSV History Export**: Cycle directly to the highest-scoring healthy backup connection from Dashboard, Mini Widget, or Tray, and export Switch History as RFC-4180 CSV from `HistoryDialog`.
+
 ## v1.3.1 — 2026-12-17
 
 ### Second-Pass Audit Fixes & Polish
