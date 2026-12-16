@@ -36,37 +36,30 @@ internal sealed class Dashboard : Form
 
     private readonly AlertBanner alertBanner = new();
     private readonly TableLayoutPanel kpiStrip = new() { Dock = DockStyle.Fill, Margin = new(0, 0, 0, 10) };
-    private readonly MetricCard activeCard = new("Active Connection");
-    private readonly MetricCard scoreCard = new("Quality Score");
-    private readonly MetricCard latencyCard = new("Latency & Jitter");
-    private readonly MetricCard throughputCard = new("Loss & Speed");
+    private readonly HeroSummaryCard heroCard = new();
     private readonly LatencySparkline sparkline = new();
 
-    private readonly CardPanel gridCard = new() { Dock = DockStyle.Fill, Padding = new(10, 8, 10, 8), Margin = new(0, 0, 0, 8) };
+    private readonly CardPanel gridCard = new() { Dock = DockStyle.Fill, Padding = new(10, 8, 10, 8), Margin = new(0, 0, 0, 6) };
     private readonly SmoothGrid grid = new() { Dock = DockStyle.Fill };
     private readonly ContextMenuStrip gridMenu = new();
 
     private readonly SegmentedBar modeBar = new("Smart Auto", "Priority", "Manual");
-    private readonly RoundedButton checkNowButton = new() { Text = "Check Now" };
-    private readonly RoundedButton toggle = new() { Text = "Pause" };
+    private readonly RoundedButton checkNowButton = new() { Text = "↻", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton toggle = new() { Text = "Pause", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton armButton = new() { Text = "Enable Switching", Variant = ButtonVariant.Primary };
-    private readonly RoundedButton restoreButton = new() { Text = "Restore Defaults" };
-    private readonly RoundedButton diagnosticsButton = new() { Text = "Diagnostics" };
-    private readonly RoundedButton historyButton = new() { Text = "History" };
-    private readonly RoundedButton settingsButton = new() { Text = "Settings" };
+    private readonly RoundedButton restoreButton = new() { Text = "Restore", Variant = ButtonVariant.Default, Visible = false };
+    private readonly RoundedButton diagnosticsButton = new() { Text = "Diagnostics", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton historyButton = new() { Text = "History", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton settingsButton = new() { Text = "Settings", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton widgetButton = new() { Text = "Widget", Variant = ButtonVariant.Ghost };
 
-    private readonly RoundedButton moveUpButton = new() { Text = "↑ Move Up" };
-    private readonly RoundedButton moveDownButton = new() { Text = "↓ Move Down" };
+    private readonly RoundedButton moveUpButton = new() { Text = "↑", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton moveDownButton = new() { Text = "↓", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton manualButton = new() { Text = "Use Manually" };
-    private readonly RoundedButton testSpeedButton = new() { Text = "Test Speed" };
-    private readonly RoundedButton renameButton = new() { Text = "Rename" };
-    private readonly RoundedButton excludeButton = new() { Text = "Exclude" };
-    private readonly RoundedButton speedButton = new() { Text = "Disable Speed" };
-    private readonly RoundedButton inspectButton = new() { Text = "Inspect & Diagnose" };
+    private readonly RoundedButton inspectButton = new() { Text = "Inspect", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton moreButton = new() { Text = "More ▾", Variant = ButtonVariant.Ghost };
 
-    private readonly CardPanel footerCard = new() { Dock = DockStyle.Fill, Padding = new(12, 6, 12, 6), Margin = new(0) };
-    private readonly Label notice = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
-    private readonly Label countdownLabel = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight };
+    private readonly Label notice = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true };
 
     private TableLayoutPanel rootLayout = null!;
     private bool compactKpiMode;
@@ -214,105 +207,111 @@ internal sealed class Dashboard : Form
             catch { }
         }
 
-        rootLayout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(16, 12, 16, 12), ColumnCount = 1, RowCount = 7 };
-        rootLayout.RowStyles.Add(new(SizeType.Absolute, 44));   // 0: Header
-        rootLayout.RowStyles.Add(new(SizeType.Absolute, 42));   // 1: Mode & Switching Controls Bar
-        rootLayout.RowStyles.Add(new(SizeType.AutoSize));       // 2: Contextual Alert Banner
-        rootLayout.RowStyles.Add(new(SizeType.Absolute, 108));  // 3: Hero KPI Strip + Sparkline
-        rootLayout.RowStyles.Add(new(SizeType.Percent, 100));   // 4: Connections Grid Card
-        rootLayout.RowStyles.Add(new(SizeType.AutoSize));       // 5: Adapter Actions Bar (wraps cleanly)
-        rootLayout.RowStyles.Add(new(SizeType.Absolute, 40));   // 6: Footer Status Card
+        rootLayout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(18, 14, 18, 12), ColumnCount = 1, RowCount = 5 };
+        rootLayout.RowStyles.Add(new(SizeType.AutoSize));       // 0: Clean 2-Line Minimalist Header
+        rootLayout.RowStyles.Add(new(SizeType.AutoSize));       // 1: Contextual Alert Banner
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 130));  // 2: 2-Card Hero Strip (HeroSummaryCard + Sparkline)
+        rootLayout.RowStyles.Add(new(SizeType.Percent, 100));   // 3: Connections Grid Card
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 38));   // 4: Minimal Bottom Strip (Actions + Quiet Status)
         Controls.Add(rootLayout);
 
-        // Row 0: Brand + Status Pills + Utility buttons
-        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new(0, 0, 0, 4) };
-        header.ColumnStyles.Add(new(SizeType.Percent, 64));
-        header.ColumnStyles.Add(new(SizeType.Percent, 36));
+        // Row 0: Clean 2-Line Minimalist Header (two independent rows so wide & 820px compact never overflow)
+        var headerHost = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2, Margin = new(0, 0, 0, 10) };
+        headerHost.ColumnStyles.Add(new(SizeType.Percent, 100));
+        headerHost.RowStyles.Add(new(SizeType.AutoSize));
+        headerHost.RowStyles.Add(new(SizeType.AutoSize));
 
-        var brand = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new(0), Padding = new(0, 2, 0, 0) };
+        var topRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new(0, 0, 0, 6) };
+        topRow.ColumnStyles.Add(new(SizeType.Percent, 100));
+        topRow.ColumnStyles.Add(new(SizeType.AutoSize));
+
+        var brandFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new(0), Padding = new(0, 2, 0, 0) };
         brandBadge.Margin = new(0, 2, 10, 0);
         heading.Font = titleFont;
         heading.Margin = new(0, 1, 6, 0);
         versionTag.Font = versionFont;
         versionTag.Margin = new(0, 11, 10, 0);
-        statePill.Margin = new(0, 5, 8, 0);
-        overlayPill.Margin = new(0, 5, 8, 0);
-        brand.Controls.AddRange([brandBadge, heading, versionTag, statePill, overlayPill]);
-        header.Controls.Add(brand, 0, 0);
+        statePill.Margin = new(0, 5, 6, 0);
+        overlayPill.Margin = new(0, 5, 6, 0);
+        brandFlow.Controls.AddRange([brandBadge, heading, versionTag, statePill, overlayPill]);
 
-        var utilActions = new FlowLayoutPanel
+        var topRightFlow = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
-            Padding = new(0, 3, 0, 0), Margin = new(0)
+            Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
+            Padding = new(0, 2, 0, 0), Margin = new(0)
         };
+        armButton.Click += (_, _) => EnableSwitching();
+        restoreButton.Click += (_, _) => Restore();
         settingsButton.Click += (_, _) => EditSettings();
+        foreach (var ctrl in new Control[] { armButton, restoreButton, settingsButton })
+        {
+            ctrl.Margin = new(6, 2, 0, 0);
+            topRightFlow.Controls.Add(ctrl);
+        }
+        topRow.Controls.Add(brandFlow, 0, 0);
+        topRow.Controls.Add(topRightFlow, 1, 0);
+
+        var subRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 1, Margin = new(0) };
+        subRow.ColumnStyles.Add(new(SizeType.Percent, 100));
+        subRow.ColumnStyles.Add(new(SizeType.AutoSize));
+
+        modeBar.SelectedIndexChanged += (_, _) => { if (modeBar.SelectedIndex >= 0) SetMode((Mode)modeBar.SelectedIndex); };
+        modeBar.Margin = new(0, 2, 0, 0);
+
+        var subRightFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
+            Padding = new(0, 2, 0, 0), Margin = new(0)
+        };
         historyButton.Click += (_, _) => ShowHistory();
         diagnosticsButton.Click += (_, _) => ShowDiagnostics(Selected()?.Adapter.Id);
+        widgetButton.Click += (_, _) => ToggleMiniWidget();
+        toggle.Click += (_, _) => TogglePause();
+        checkNowButton.Click += (_, _) => CheckNow();
+
+        tips.SetToolTip(checkNowButton, "Run an immediate probe cycle now (F5)");
+        tips.SetToolTip(toggle, "Pause or resume background connection monitoring");
+        tips.SetToolTip(widgetButton, "Toggle compact floating mini widget (Ctrl+M)");
         tips.SetToolTip(diagnosticsButton, "Inspect live HTTPS probes, routes, and recommendations (Ctrl+D)");
         tips.SetToolTip(historyButton, "View switch history and reasons (Ctrl+H)");
         tips.SetToolTip(settingsButton, "Configure presets, thresholds, and appearance (Ctrl+,)");
-        foreach (Control ctrl in new Control[] { settingsButton, historyButton, diagnosticsButton })
-        {
-            ctrl.Margin = new(8, 0, 0, 0);
-            utilActions.Controls.Add(ctrl);
-        }
-        header.Controls.Add(utilActions, 1, 0);
-        rootLayout.Controls.Add(header, 0, 0);
-
-        // Row 1: Mode & Switching Controls Bar
-        var controlBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new(0, 0, 0, 6) };
-        controlBar.ColumnStyles.Add(new(SizeType.Percent, 58));
-        controlBar.ColumnStyles.Add(new(SizeType.Percent, 42));
-
-        var leftControls = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new(0, 2, 0, 0), Margin = new(0) };
-        modeBar.SelectedIndexChanged += (_, _) => { if (modeBar.SelectedIndex >= 0) SetMode((Mode)modeBar.SelectedIndex); };
-        modeBar.Margin = new(0, 1, 8, 0);
-        checkNowButton.Click += (_, _) => CheckNow();
-        checkNowButton.Margin = new(0, 1, 8, 0);
-        toggle.Click += (_, _) => TogglePause();
-        toggle.Margin = new(0, 1, 8, 0);
-        tips.SetToolTip(checkNowButton, "Run an immediate probe cycle now (F5)");
-        tips.SetToolTip(toggle, "Pause or resume background connection monitoring");
-        leftControls.Controls.AddRange([modeBar, checkNowButton, toggle]);
-        controlBar.Controls.Add(leftControls, 0, 0);
-
-        var rightControls = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
-            Padding = new(0, 2, 0, 0), Margin = new(0)
-        };
-        restoreButton.Click += (_, _) => Restore();
-        restoreButton.Margin = new(8, 1, 0, 0);
-        armButton.Click += (_, _) => EnableSwitching();
-        armButton.Margin = new(8, 1, 0, 0);
         tips.SetToolTip(armButton, "Approve Administrator access to let NetSwitch manage Windows routing metrics");
         tips.SetToolTip(restoreButton, "Restore original Windows route & interface metrics and disable switching");
-        rightControls.Controls.AddRange([restoreButton, armButton]);
-        controlBar.Controls.Add(rightControls, 1, 0);
-        rootLayout.Controls.Add(controlBar, 0, 1);
 
-        // Row 2: Contextual Alert Banner
-        alertBanner.Height = ThemePalette.Scale(this, 42);
-        alertBanner.Margin = new(0, 0, 0, 8);
-        rootLayout.Controls.Add(alertBanner, 0, 2);
+        foreach (var ctrl in new Control[] { historyButton, diagnosticsButton, widgetButton, toggle, checkNowButton })
+        {
+            ctrl.Margin = new(4, 1, 0, 0);
+            subRightFlow.Controls.Add(ctrl);
+        }
+        subRow.Controls.Add(modeBar, 0, 0);
+        subRow.Controls.Add(subRightFlow, 1, 0);
 
-        // Row 3: Hero KPI Strip + Sparkline (responsive 1-row or 2-row)
-        rootLayout.Controls.Add(kpiStrip, 0, 3);
+        headerHost.Controls.Add(topRow, 0, 0);
+        headerHost.Controls.Add(subRow, 0, 1);
+        rootLayout.Controls.Add(headerHost, 0, 0);
+
+        // Row 1: Contextual Alert Banner
+        alertBanner.Height = ThemePalette.Scale(this, 40);
+        alertBanner.Margin = new(0, 0, 0, 10);
+        rootLayout.Controls.Add(alertBanner, 0, 1);
+
+        // Row 2: 2-Card Hero Strip (HeroSummaryCard + Sparkline)
+        rootLayout.Controls.Add(kpiStrip, 0, 2);
         ApplyResponsiveLayout(force: true);
 
-        // Row 4: Connections Grid inside CardPanel
+        // Row 3: Connections Grid inside CardPanel
         foreach (var column in new (string Name, float Width, DataGridViewContentAlignment Align)[]
         {
-            ("Network", 168, DataGridViewContentAlignment.MiddleLeft),
-            ("Type", 88, DataGridViewContentAlignment.MiddleLeft),
+            ("Network", 172, DataGridViewContentAlignment.MiddleLeft),
+            ("Type", 66, DataGridViewContentAlignment.MiddleLeft),
             ("Health", 82, DataGridViewContentAlignment.MiddleCenter),
             ("Score", 62, DataGridViewContentAlignment.MiddleCenter),
-            ("Latency", 64, DataGridViewContentAlignment.MiddleRight),
+            ("Latency", 66, DataGridViewContentAlignment.MiddleRight),
             ("Probe loss", 68, DataGridViewContentAlignment.MiddleRight),
-            ("Jitter", 56, DataGridViewContentAlignment.MiddleRight),
-            ("Speed", 66, DataGridViewContentAlignment.MiddleRight),
-            ("Traffic", 112, DataGridViewContentAlignment.MiddleRight),
-            ("Priority", 48, DataGridViewContentAlignment.MiddleCenter),
+            ("Jitter", 58, DataGridViewContentAlignment.MiddleRight),
+            ("Speed", 68, DataGridViewContentAlignment.MiddleRight),
+            ("Traffic", 94, DataGridViewContentAlignment.MiddleRight),
+            ("Priority", 58, DataGridViewContentAlignment.MiddleCenter),
             ("Route", 74, DataGridViewContentAlignment.MiddleCenter)
         })
         {
@@ -338,6 +337,7 @@ internal sealed class Dashboard : Form
         };
 
         gridMenu.Items.Add("Use Manually", null, (_, _) => Manual());
+        gridMenu.Items.Add("Switch to Next Best (Ctrl+N)", null, (_, _) => SwitchNextBest());
         gridMenu.Items.Add("Run Speed Test Now", null, (_, _) => RunSpeedNow());
         gridMenu.Items.Add("Check Public IP", null, (_, _) => CheckSelectedPublicIp());
         gridMenu.Items.Add("Inspect & Diagnose", null, (_, _) => ShowDiagnostics(Selected()?.Adapter.Id));
@@ -352,46 +352,38 @@ internal sealed class Dashboard : Form
         grid.ContextMenuStrip = gridMenu;
 
         gridCard.Controls.Add(grid);
-        rootLayout.Controls.Add(gridCard, 0, 4);
+        rootLayout.Controls.Add(gridCard, 0, 3);
 
-        // Row 5: Adapter action toolbar (wraps cleanly on narrow/high-DPI screens)
-        var adapterActions = new FlowLayoutPanel
+        // Row 4: Minimalist Bottom Strip (5 compact actions left + quiet borderless status right)
+        var bottomStrip = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new(0, 2, 0, 0) };
+        bottomStrip.ColumnStyles.Add(new(SizeType.AutoSize));
+        bottomStrip.ColumnStyles.Add(new(SizeType.Percent, 100));
+
+        var leftActions = new FlowLayoutPanel
         {
-            Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new(0, 2, 0, 4), Margin = new(0)
+            Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Padding = new(0, 2, 0, 0), Margin = new(0)
         };
         moveUpButton.Click += (_, _) => MovePriority(-1);
         moveDownButton.Click += (_, _) => MovePriority(1);
         manualButton.Click += (_, _) => Manual();
-        testSpeedButton.Click += (_, _) => RunSpeedNow();
-        renameButton.Click += (_, _) => Rename();
-        excludeButton.Click += (_, _) => ChangeAdapter(options => options with { Excluded = !options.Excluded });
-        speedButton.Click += (_, _) => ChangeAdapter(options => options with { DisableSpeed = !options.DisableSpeed });
         inspectButton.Click += (_, _) => ShowDiagnostics(Selected()?.Adapter.Id);
+        moreButton.Click += (_, _) => gridMenu.Show(moreButton, new Point(0, moreButton.Height + 4));
         tips.SetToolTip(moveUpButton, "Move selected connection higher in Priority order (Alt+Up)");
         tips.SetToolTip(moveDownButton, "Move selected connection lower in Priority order (Alt+Down)");
         tips.SetToolTip(manualButton, "Switch immediately to this connection (requires Switching enabled)");
-        tips.SetToolTip(testSpeedButton, "Run an immediate download speed test on the selected connection");
-        foreach (var btn in new[] { moveUpButton, moveDownButton, manualButton, testSpeedButton, renameButton, excludeButton, speedButton, inspectButton })
+        tips.SetToolTip(inspectButton, "Inspect live probes and diagnostics for the selected connection");
+        tips.SetToolTip(moreButton, "Speed test, public IP check, data cap, rename, exclude, and more");
+        foreach (var btn in new[] { moveUpButton, moveDownButton, manualButton, inspectButton, moreButton })
         {
-            btn.Margin = new(0, 2, 8, 2);
-            adapterActions.Controls.Add(btn);
+            btn.Margin = new(0, 0, 6, 0);
+            leftActions.Controls.Add(btn);
         }
-        rootLayout.Controls.Add(adapterActions, 0, 5);
+        bottomStrip.Controls.Add(leftActions, 0, 0);
 
-        // Row 6: Footer status card
-        var footerLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new(0), BackColor = Color.Transparent };
-        footerLayout.ColumnStyles.Add(new(SizeType.Percent, 100));
-        footerLayout.ColumnStyles.Add(new(SizeType.AutoSize));
         notice.Font = new("Segoe UI", 8.5f);
-        notice.BackColor = Color.Transparent;
-        countdownLabel.Font = new("Segoe UI Semibold", 8.5f);
-        countdownLabel.BackColor = Color.Transparent;
-        countdownLabel.AutoSize = true;
-        countdownLabel.Margin = new(12, 4, 0, 0);
-        footerLayout.Controls.Add(notice, 0, 0);
-        footerLayout.Controls.Add(countdownLabel, 1, 0);
-        footerCard.Controls.Add(footerLayout);
-        rootLayout.Controls.Add(footerCard, 0, 6);
+        notice.Margin = new(12, 0, 0, 0);
+        bottomStrip.Controls.Add(notice, 1, 0);
+        rootLayout.Controls.Add(bottomStrip, 0, 4);
 
         // Tray context menu (preserving WindowsTests contract: "Restore Original Settings" and last item "Exit")
         var menu = new ContextMenuStrip();
@@ -453,22 +445,20 @@ internal sealed class Dashboard : Form
 
     private void ApplyMetricsForDpi()
     {
-        var rowH = ThemePalette.Scale(this, 48);
+        var rowH = ThemePalette.Scale(this, 52);
         grid.RowTemplate.Height = rowH;
         foreach (DataGridViewRow row in grid.Rows) row.Height = rowH;
         grid.ColumnHeadersHeight = ThemePalette.Scale(this, 36);
-        rootLayout.RowStyles[0].Height = ThemePalette.Scale(this, 44);
-        rootLayout.RowStyles[1].Height = ThemePalette.Scale(this, 42);
-        alertBanner.Height = ThemePalette.Scale(this, 42);
-        rootLayout.RowStyles[6].Height = ThemePalette.Scale(this, 40);
+        alertBanner.Height = ThemePalette.Scale(this, 40);
+        rootLayout.RowStyles[4].Height = ThemePalette.Scale(this, 38);
     }
 
     private void ApplyResponsiveLayout(bool force = false)
     {
         var logicalWidth = ClientSize.Width * 96.0 / Math.Max(96, DeviceDpi);
-        var nextCompact = logicalWidth < 980;
-        if (!force && nextCompact == compactKpiMode) return;
-        compactKpiMode = nextCompact;
+        var nextCompactKpi = logicalWidth < 920;
+        if (!force && nextCompactKpi == compactKpiMode) return;
+        compactKpiMode = nextCompactKpi;
 
         kpiStrip.SuspendLayout();
         kpiStrip.Controls.Clear();
@@ -477,46 +467,29 @@ internal sealed class Dashboard : Form
 
         if (compactKpiMode)
         {
-            kpiStrip.ColumnCount = 4;
+            kpiStrip.ColumnCount = 1;
             kpiStrip.RowCount = 2;
-            for (var i = 0; i < 4; i++) kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 25));
-            kpiStrip.RowStyles.Add(new(SizeType.Percent, 56));
-            kpiStrip.RowStyles.Add(new(SizeType.Percent, 44));
-            activeCard.Margin = new(0, 0, 8, 8);
-            scoreCard.Margin = new(0, 0, 8, 8);
-            latencyCard.Margin = new(0, 0, 8, 8);
-            throughputCard.Margin = new(0, 0, 0, 8);
+            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 100));
+            kpiStrip.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 134)));
+            kpiStrip.RowStyles.Add(new(SizeType.Percent, 100));
+            heroCard.Margin = new(0, 0, 0, 8);
             sparkline.Margin = new(0);
-            kpiStrip.Controls.Add(activeCard, 0, 0);
-            kpiStrip.Controls.Add(scoreCard, 1, 0);
-            kpiStrip.Controls.Add(latencyCard, 2, 0);
-            kpiStrip.Controls.Add(throughputCard, 3, 0);
+            kpiStrip.Controls.Add(heroCard, 0, 0);
             kpiStrip.Controls.Add(sparkline, 0, 1);
-            kpiStrip.SetColumnSpan(sparkline, 4);
-            rootLayout.RowStyles[3].Height = ThemePalette.Scale(this, 178);
+            rootLayout.RowStyles[2].Height = ThemePalette.Scale(this, 224);
         }
         else
         {
-            kpiStrip.ColumnCount = 5;
+            kpiStrip.ColumnCount = 2;
             kpiStrip.RowCount = 1;
-            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 21));
-            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 17));
-            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 18));
-            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 18));
-            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 26));
+            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 64));
+            kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 36));
             kpiStrip.RowStyles.Add(new(SizeType.Percent, 100));
-            activeCard.Margin = new(0, 0, 8, 0);
-            scoreCard.Margin = new(0, 0, 8, 0);
-            latencyCard.Margin = new(0, 0, 8, 0);
-            throughputCard.Margin = new(0, 0, 8, 0);
+            heroCard.Margin = new(0, 0, 10, 0);
             sparkline.Margin = new(0);
-            kpiStrip.Controls.Add(activeCard, 0, 0);
-            kpiStrip.Controls.Add(scoreCard, 1, 0);
-            kpiStrip.Controls.Add(latencyCard, 2, 0);
-            kpiStrip.Controls.Add(throughputCard, 3, 0);
-            kpiStrip.Controls.Add(sparkline, 4, 0);
-            kpiStrip.SetColumnSpan(sparkline, 1);
-            rootLayout.RowStyles[3].Height = ThemePalette.Scale(this, 108);
+            kpiStrip.Controls.Add(heroCard, 0, 0);
+            kpiStrip.Controls.Add(sparkline, 1, 0);
+            rootLayout.RowStyles[2].Height = ThemePalette.Scale(this, 130);
         }
         kpiStrip.ResumeLayout();
     }
@@ -659,7 +632,7 @@ internal sealed class Dashboard : Form
         if (!sameOrder)
         {
             grid.Rows.Clear();
-            var rowH = ThemePalette.Scale(this, 48);
+            var rowH = ThemePalette.Scale(this, 52);
             for (var i = 0; i < snapshot.Networks.Length; i++)
             {
                 var idx = grid.Rows.Add();
@@ -686,7 +659,7 @@ internal sealed class Dashboard : Form
                 : "—";
             var row = grid.Rows[index];
             row.Cells[0].Value = DisplayName(adapter);
-            row.Cells[1].Value = adapter.Kind;
+            row.Cells[1].Value = ShortKind(adapter.Kind);
             row.Cells[2].Value = health;
             row.Cells[3].Value = quality?.State.Score?.ToString() ?? "—";
             row.Cells[4].Value = Metric(quality?.Latency, "ms");
@@ -804,23 +777,28 @@ internal sealed class Dashboard : Form
 
         var healthText = paused ? "Paused" : quality?.Status.ToString() ?? "Unknown";
         var healthColor = HealthColor(quality?.Status, paused);
-        activeCard.SetData(name, active is null ? ModeName(settings.Mode) : $"{active.Adapter.Kind}  •  {healthText}  •  {ModeName(settings.Mode)}", healthColor);
-
+        var activeSubtitle = active is null
+            ? ModeName(settings.Mode)
+            : $"{ShortKind(active.Adapter.Kind)}  •  {healthText}  •  {ModeName(settings.Mode)}";
         var score = quality?.State.Score;
-        scoreCard.SetData(score is { } s ? $"{s} / 100" : "—",
-            score is { } ? $"Health: {healthText}" : paused ? "Monitoring paused" : "Collecting samples…",
-            score is >= 85 ? palette.Success : score is >= 70 ? palette.Accent : score is >= 50 ? palette.Warning : palette.Danger,
-            score);
-
-        latencyCard.SetData(Metric(quality?.Latency, "ms"),
-            $"Jitter: {Metric(quality?.Jitter, "ms")}  •  DNS: {ShortBool(quality?.Dns)}",
-            quality?.Latency is { } lat && lat >= settings.PoorLatencyMs ? palette.Warning : palette.Accent);
-
         var activeSpeedOff = active is not null && (!settings.SpeedEnabled || Options(active.Adapter.Id).DisableSpeed);
-        var sessionVol = active?.Traffic is { } tr ? $"  •  Used: {TrafficFormat.Volume(tr.SessionTotalBytes)}" : "";
-        throughputCard.SetData(activeSpeedOff ? "Off" : Metric(quality?.Mbps, "Mb/s"),
-            $"Loss: {Metric(quality?.Loss, "%")}  •  HTTPS: {ShortBool(quality?.Https)}{sessionVol}",
-            quality?.Loss is { } loss && loss >= settings.PoorLossPercent ? palette.Danger : palette.Success);
+        var trafficVal = active?.Traffic is { } activeTr ? $"↓ {TrafficFormat.Rate(activeTr.RxBytesPerSec)}" : "—";
+        var trafficSub = active?.Traffic is { } activeTr2
+            ? $"↑ {TrafficFormat.Rate(activeTr2.TxBytesPerSec)}  •  {TrafficFormat.Volume(activeTr2.SessionTotalBytes)}"
+            : "Session 0 KB";
+
+        heroCard.SetData(
+            name,
+            activeSubtitle,
+            active?.Adapter.Kind ?? "Ethernet",
+            healthColor,
+            score,
+            [
+                ("LATENCY", Metric(quality?.Latency, "ms"), $"Jitter {Metric(quality?.Jitter, "ms")}  •  DNS {ShortBool(quality?.Dns)}", palette.Accent),
+                ("PROBE LOSS", Metric(quality?.Loss, "%"), $"HTTPS {ShortBool(quality?.Https)}", palette.Success),
+                ("SPEED", activeSpeedOff ? "Off" : Metric(quality?.Mbps, "Mb/s"), activeSpeedOff ? "Disabled" : "Periodic check", palette.Accent),
+                ("TRAFFIC", trafficVal, trafficSub, palette.Info)
+            ]);
 
         // Header status pills
         if (paused) statePill.SetState("Paused", palette.TextSecondary, palette.SurfaceAlt, pulse: false);
@@ -877,13 +855,13 @@ internal sealed class Dashboard : Form
 
         var last = lastSwitch?.ToLocalTime().ToString("HH:mm:ss") ?? "—";
         var check = paused ? "Paused" : cycle is { IsCompleted: false } ? "Probing…" :
-            $"Next check: {Math.Max(0, (int)Math.Ceiling((next - DateTimeOffset.UtcNow).TotalSeconds))} s";
-        var rightText = $"Last switch: {last}  •  {check}";
-        if (countdownLabel.Text != rightText) countdownLabel.Text = rightText;
-
-        var message = paused ? "Monitoring paused." : armed ? "Switching enabled." : "Monitoring only — click Enable Switching to manage routes.";
-        var footer = $"{message}  {snapshot?.RouteStatus} {status}".Trim();
-        if (notice.Text != footer) notice.Text = footer;
+            $"Next check {Math.Max(0, (int)Math.Ceiling((next - DateTimeOffset.UtcNow).TotalSeconds))} s";
+        var lead = !string.IsNullOrWhiteSpace(status) ? status
+            : !string.IsNullOrWhiteSpace(snapshot?.RouteStatus) ? snapshot.RouteStatus
+            : paused ? "Monitoring paused"
+            : armed ? "Switching active" : "Monitoring only";
+        var footerLine = $"{lead}  •  Last switch {last}  •  {check}";
+        if (notice.Text != footerLine) notice.Text = footerLine;
 
         var trayLine = $"Active Connection: {displayActiveName}";
         if (trayActive.Text != trayLine) trayActive.Text = trayLine;
@@ -916,10 +894,10 @@ internal sealed class Dashboard : Form
 
     private void UpdateControlsState()
     {
+        armButton.Visible = !armed;
         armButton.Enabled = !armed && !busy;
-        armButton.Text = armed ? "✓ Switching Active" : "Enable Switching";
-        armButton.Variant = armed ? ButtonVariant.Success : ButtonVariant.Primary;
 
+        restoreButton.Visible = armed || routing.RecoveryPending;
         restoreButton.Enabled = !busy && (armed || routing.RecoveryPending);
         restoreButton.Variant = routing.RecoveryPending && !armed ? ButtonVariant.Danger : ButtonVariant.Default;
 
@@ -932,14 +910,8 @@ internal sealed class Dashboard : Form
         moveUpButton.Enabled = hasSelection && grid.SelectedRows.Count > 0 && grid.SelectedRows[0].Index > 0;
         moveDownButton.Enabled = hasSelection && grid.SelectedRows.Count > 0 && grid.SelectedRows[0].Index < grid.RowCount - 1;
         manualButton.Enabled = hasSelection && armed && !paused && selected!.Adapter.Eligible && !Excluded(selected.Adapter.Id);
-        testSpeedButton.Enabled = hasSelection && !paused && !speedTesting && selected!.Adapter.Eligible && (selected.Quality?.Https == true);
-        testSpeedButton.Text = speedTesting ? "Testing…" : "Test Speed";
-        renameButton.Enabled = hasSelection;
-        excludeButton.Enabled = hasSelection && !armed;
-        excludeButton.Text = selected is not null && Excluded(selected.Adapter.Id) ? "Include" : "Exclude";
-        speedButton.Enabled = hasSelection;
-        speedButton.Text = selected is not null && Options(selected.Adapter.Id).DisableSpeed ? "Enable Speed" : "Disable Speed";
         inspectButton.Enabled = hasSelection;
+        moreButton.Enabled = hasSelection;
     }
 
     private void PaintGridCell(object? sender, DataGridViewCellPaintingEventArgs e)
@@ -1017,6 +989,30 @@ internal sealed class Dashboard : Form
             return;
         }
 
+        if (e.ColumnIndex == 8)
+        {
+            FillRowBg();
+            if (item.Traffic is { } tr)
+            {
+                var pad = ThemePalette.Scale(this, 6);
+                var topH = Math.Max(16, (int)(e.CellBounds.Height * 0.50));
+                var botH = Math.Max(14, e.CellBounds.Height - topH - 4);
+                var rxRect = new Rectangle(e.CellBounds.X + pad, e.CellBounds.Y + 4, Math.Max(20, e.CellBounds.Width - pad * 2), topH);
+                var txRect = new Rectangle(e.CellBounds.X + pad, e.CellBounds.Y + topH, Math.Max(20, e.CellBounds.Width - pad * 2), botH);
+                TextRenderer.DrawText(e.Graphics!, $"↓ {TrafficFormat.Rate(tr.RxBytesPerSec)}", gridBoldFont, rxRect, palette.TextPrimary,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(e.Graphics!, $"↑ {TrafficFormat.Rate(tr.TxBytesPerSec)}", gridSubFont, txRect, palette.TextSecondary,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+            else
+            {
+                TextRenderer.DrawText(e.Graphics!, "—", gridSubFont, e.CellBounds, palette.TextMuted,
+                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
+            e.Handled = true;
+            return;
+        }
+
         if (e.ColumnIndex == 10)
         {
             FillRowBg();
@@ -1041,6 +1037,12 @@ internal sealed class Dashboard : Form
         }
     }
 
+    private static string ShortKind(string kind) => kind switch
+    {
+        "USB tethering" => "USB",
+        "Mobile broadband" => "Mobile",
+        _ => kind
+    };
     private static string Metric(double? value, string unit) => value.HasValue ? $"{value:0.#} {unit}" : "—";
     private static string ShortBool(bool? value) => value == true ? "OK" : value == false ? "Fail" : "—";
     private static string ModeName(Mode mode) => mode == Mode.SmartAuto ? "Smart Auto" : mode.ToString();
@@ -1477,18 +1479,13 @@ internal sealed class Dashboard : Form
         heading.ForeColor = palette.TextPrimary;
         versionTag.ForeColor = palette.TextSecondary;
         notice.ForeColor = palette.TextSecondary;
-        countdownLabel.ForeColor = palette.TextSecondary;
 
         brandBadge.ApplyTheme(palette);
         modeBar.ApplyTheme(palette);
         alertBanner.ApplyTheme(palette);
-        activeCard.ApplyTheme(palette);
-        scoreCard.ApplyTheme(palette);
-        latencyCard.ApplyTheme(palette);
-        throughputCard.ApplyTheme(palette);
+        heroCard.ApplyTheme(palette);
         sparkline.ApplyTheme(palette);
         gridCard.ApplyTheme(palette);
-        footerCard.ApplyTheme(palette);
 
         grid.BackgroundColor = palette.Surface;
         grid.GridColor = palette.Border;

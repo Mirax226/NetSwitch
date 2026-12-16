@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.5.0 — 2026-12-17
+
+### Minimalist Linear / Fluent Visual Redesign
+- **Unified Single-Row Top Bar**: Merged the former two-row header and switching control strip into one calm, quiet top bar using borderless `Ghost` utility controls (`↻`, `Pause`, `Widget`, `Diagnostics`, `History`, `Settings`) and a single contextual primary CTA (`Enable Switching` → `Restore`), adapting gracefully on compact displays (`< 1100px`).
+- **2-Card Hero Row (`HeroSummaryCard` + `LatencySparkline`)**: Replaced 4 separate boxed KPI cards with one cohesive `HeroSummaryCard` featuring an adapter icon chip, active connection name/subtitle, animated `Score / 100` progress bar, and 4 borderless hairline-separated inline KPIs (`LATENCY`, `PROBE LOSS`, `SPEED`, `TRAFFIC`) paired beside the live latency chart.
+- **Zero-Truncation Table Typography**: Added breathable `52px` DPI-scaled rows, concise adapter type labels (`Ethernet`, `Wi-Fi`, `USB`, `Mobile`), and a custom-painted 2-line `Traffic` cell (`↓ RX` / `↑ TX`) so no values truncate even on compact windows.
+- **Minimal Bottom Strip & Refined Palettes**: Replaced the 8-button adapter toolbar and boxed footer card with a clean 5-control action strip (`↑`, `↓`, `Use Manually`, `Inspect`, `More ▾`) plus a quiet borderless status line, paired with refined dark (`#0C111C`) and light (`#F6F8FC`) palettes, softer hairline borders, and `Ghost` buttons in `TrayFlyout`.
+
 ## v1.4.0 — 2026-12-17
 
 ### Practical New Features

@@ -24,7 +24,7 @@ internal sealed class TrayFlyout : Form
     private readonly BrandBadge brandBadge = new();
     private readonly Label titleLabel = new() { AutoSize = true, Text = "NetSwitch" };
     private readonly StatusPill statePill = new();
-    private readonly RoundedButton openButton = new() { Text = "Open ↗" };
+    private readonly RoundedButton openButton = new() { Text = "Open ↗", Variant = ButtonVariant.Ghost };
 
     private readonly CardPanel heroCard = new() { Dock = DockStyle.Fill, Padding = new(12, 10, 12, 10), Margin = new(0, 0, 0, 8) };
     private readonly TableLayoutPanel heroLayout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new(0) };
@@ -37,9 +37,9 @@ internal sealed class TrayFlyout : Form
     private readonly ConnectionListControl connectionList = new() { Dock = DockStyle.Fill };
 
     private readonly RoundedButton armButton = new() { Text = "Enable Switching", Variant = ButtonVariant.Primary };
-    private readonly RoundedButton pauseButton = new() { Text = "Pause" };
-    private readonly RoundedButton diagButton = new() { Text = "Diag" };
-    private readonly RoundedButton settingsButton = new() { Text = "Settings" };
+    private readonly RoundedButton pauseButton = new() { Text = "Pause", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton diagButton = new() { Text = "Diag", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton settingsButton = new() { Text = "Settings", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton exitButton = new() { Text = "Exit", Variant = ButtonVariant.Danger };
 
     private readonly Font titleFont = new("Segoe UI Bold", 12.5f, FontStyle.Bold);

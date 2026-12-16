@@ -3,7 +3,7 @@ using System.Drawing.Drawing2D;
 
 namespace NetSwitch;
 
-internal enum ButtonVariant { Default, Primary, Success, Danger }
+internal enum ButtonVariant { Default, Primary, Success, Danger, Ghost }
 internal enum AlertSeverity { Info, Warning, Danger }
 
 internal static class UiDraw
@@ -39,7 +39,7 @@ internal static class UiDraw
         var rect = new Rectangle(x, y, width, height);
         using var path = RoundedRect(rect, height / 2);
         using var brush = new SolidBrush(fill);
-        using var ring = new Pen(Color.FromArgb(45, foreground), 1f);
+        using var ring = new Pen(Color.FromArgb(28, foreground), 1f);
         g.FillPath(brush, path);
         g.DrawPath(ring, path);
         TextRenderer.DrawText(g, text, font, rect, foreground,
@@ -776,6 +776,12 @@ internal sealed class RoundedButton : Button
             fg = palette.Success;
             border = Color.FromArgb(145, palette.Success);
         }
+        else if (!Enabled && variant == ButtonVariant.Ghost)
+        {
+            bg = clearBg;
+            fg = palette.TextMuted;
+            border = Color.Transparent;
+        }
         else if (!Enabled)
         {
             bg = palette.SurfaceAlt;
@@ -786,6 +792,11 @@ internal sealed class RoundedButton : Button
         {
             switch (variant)
             {
+                case ButtonVariant.Ghost:
+                    bg = pressed ? palette.SurfaceAlt : UiAnimator.LerpColor(clearBg, palette.SurfaceHover, hoverT);
+                    fg = UiAnimator.LerpColor(palette.TextSecondary, palette.TextPrimary, hoverT);
+                    border = hoverT > 0.05f ? Color.FromArgb((int)(hoverT * 140), palette.BorderHover) : Color.Transparent;
+                    break;
                 case ButtonVariant.Primary:
                     usePrimaryGradient = !pressed;
                     bg = pressed ? palette.AccentHover : UiAnimator.LerpColor(palette.Accent, palette.AccentHover, hoverT);
@@ -824,8 +835,11 @@ internal sealed class RoundedButton : Button
             g.FillPath(fill, path);
         }
 
-        using var pen = new Pen(border, 1f);
-        g.DrawPath(pen, path);
+        if (border.A > 0)
+        {
+            using var pen = new Pen(border, 1f);
+            g.DrawPath(pen, path);
+        }
 
         TextRenderer.DrawText(g, Text, Font, rect, fg,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -834,6 +848,194 @@ internal sealed class RoundedButton : Button
     protected override void Dispose(bool disposing)
     {
         if (disposing) UiAnimator.Cancel(animKey);
+        base.Dispose(disposing);
+    }
+}
+
+internal sealed class HeroSummaryCard : Control
+{
+    private ThemePalette palette = ThemePalette.DarkTheme;
+    private string activeName = "—";
+    private string activeSubtitle = "Scanning network interfaces…";
+    private string adapterKind = "Ethernet";
+    private Color accent = ThemePalette.DarkTheme.Accent;
+    private int? score;
+    private float displayedScore;
+    private (string Label, string Value, string Sub, Color Tint)[] kpis =
+    [
+        ("LATENCY", "—", "Jitter —", ThemePalette.DarkTheme.Accent),
+        ("PROBE LOSS", "—", "HTTPS —", ThemePalette.DarkTheme.Success),
+        ("SPEED", "—", "Periodic check", ThemePalette.DarkTheme.Accent),
+        ("TRAFFIC", "—", "Session 0 KB", ThemePalette.DarkTheme.Info)
+    ];
+
+    private readonly object scoreAnimKey = new();
+    private readonly Font nameFont = new("Segoe UI Semibold", 15f);
+    private readonly Font subFont = new("Segoe UI", 8.5f);
+    private readonly Font scoreNumFont = new("Segoe UI Bold", 15f, FontStyle.Bold);
+    private readonly Font kpiLabelFont = new("Segoe UI Semibold", 7.5f);
+    private readonly Font kpiValFont = new("Segoe UI Semibold", 11.5f);
+    private readonly Font kpiSubFont = new("Segoe UI", 8f);
+
+    internal HeroSummaryCard()
+    {
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Dock = DockStyle.Fill;
+        Margin = new(0, 0, 10, 0);
+    }
+
+    internal void ApplyTheme(ThemePalette theme)
+    {
+        palette = theme;
+        BackColor = theme.Canvas;
+        Invalidate();
+    }
+
+    internal void SetData(
+        string name,
+        string subtitle,
+        string kind,
+        Color statusAccent,
+        int? scoreValue,
+        (string Label, string Value, string Sub, Color Tint)[] metrics)
+    {
+        activeName = name;
+        activeSubtitle = subtitle;
+        adapterKind = kind;
+        accent = statusAccent;
+        kpis = metrics;
+
+        var prev = score;
+        score = scoreValue;
+        if (scoreValue is { } target)
+        {
+            var start = prev.HasValue ? displayedScore : target;
+            if (Math.Abs(start - target) < 0.5f || !Visible) displayedScore = target;
+            else
+            {
+                UiAnimator.Run(scoreAnimKey, 260, t =>
+                {
+                    if (IsDisposed) return;
+                    displayedScore = UiAnimator.Lerp(start, target, t);
+                    Invalidate();
+                });
+            }
+        }
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var clearBg = Parent is { BackColor.A: 255 } p ? p.BackColor : palette.Canvas;
+        g.Clear(clearBg);
+
+        var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+        var r = ThemePalette.Scale(this, 12);
+        using var cardPath = UiDraw.RoundedRect(rect, r);
+        using (var fill = new LinearGradientBrush(rect, palette.SurfaceSheen, palette.Surface, LinearGradientMode.Vertical))
+            g.FillPath(fill, cardPath);
+        if (palette.Dark && Width > 24)
+        {
+            using var topSheen = new Pen(Color.FromArgb(20, Color.White), 1f);
+            g.DrawLine(topSheen, r, 1, Width - r, 1);
+        }
+        using (var border = new Pen(palette.Border, 1f))
+            g.DrawPath(border, cardPath);
+
+        var padX = ThemePalette.Scale(this, 16);
+        var topBandH = ThemePalette.Scale(this, 52);
+
+        // Subtle icon chip + Active Name & Subtitle
+        var chipDim = ThemePalette.Scale(this, 34);
+        var chipRect = new Rectangle(padX, (topBandH - chipDim) / 2 + 2, chipDim, chipDim);
+        using (var chipPath = UiDraw.RoundedRect(chipRect, ThemePalette.Scale(this, 9)))
+        using (var chipFill = new SolidBrush(Color.FromArgb(palette.Dark ? 36 : 26, accent)))
+            g.FillPath(chipFill, chipPath);
+        var glyphDim = ThemePalette.Scale(this, 18);
+        var glyphRect = new Rectangle(chipRect.X + (chipDim - glyphDim) / 2, chipRect.Y + (chipDim - glyphDim) / 2, glyphDim, glyphDim);
+        UiDraw.DrawAdapterGlyph(g, glyphRect, adapterKind, accent);
+
+        var scoreAreaW = ThemePalette.Scale(this, 118);
+        var titleX = chipRect.Right + ThemePalette.Scale(this, 12);
+        var titleW = Math.Max(60, Width - titleX - scoreAreaW - padX);
+        var nameRect = new Rectangle(titleX, ThemePalette.Scale(this, 8), titleW, ThemePalette.Scale(this, 24));
+        var subRect = new Rectangle(titleX, nameRect.Bottom, titleW, ThemePalette.Scale(this, 18));
+        TextRenderer.DrawText(g, activeName, nameFont, nameRect, palette.TextPrimary,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        TextRenderer.DrawText(g, activeSubtitle, subFont, subRect, palette.TextSecondary,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+        // Right Score indicator + mini bar
+        var scoreColor = score is >= 85 ? palette.Success : score is >= 70 ? palette.Accent :
+            score is >= 50 ? palette.Warning : score is not null ? palette.Danger : palette.TextMuted;
+        var scoreRight = Width - padX;
+        var scoreTextRect = new Rectangle(scoreRight - scoreAreaW, ThemePalette.Scale(this, 8), scoreAreaW, ThemePalette.Scale(this, 24));
+        TextRenderer.DrawText(g, score is { } s ? $"{s} / 100" : "—", scoreNumFont, scoreTextRect, scoreColor,
+            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+        var barW = ThemePalette.Scale(this, 94);
+        var barH = Math.Max(4, ThemePalette.Scale(this, 5));
+        var barRect = new Rectangle(scoreRight - barW, scoreTextRect.Bottom + ThemePalette.Scale(this, 4), barW, barH);
+        using (var track = UiDraw.RoundedRect(barRect, barH / 2))
+        using (var trackBrush = new SolidBrush(palette.Border))
+            g.FillPath(trackBrush, track);
+        if (score.HasValue)
+        {
+            var fw = Math.Max(barH, (int)Math.Round(barW * Math.Clamp(displayedScore, 0f, 100f) / 100.0));
+            using var fillPath = UiDraw.RoundedRect(new Rectangle(barRect.X, barRect.Y, fw, barH), barH / 2);
+            using var fillBrush = new SolidBrush(scoreColor);
+            g.FillPath(fillBrush, fillPath);
+        }
+
+        // Whisper-thin horizontal hairline
+        var dividerY = topBandH + ThemePalette.Scale(this, 4);
+        using (var line = new Pen(Color.FromArgb(palette.Dark ? 120 : 160, palette.Border), 1f))
+            g.DrawLine(line, padX, dividerY, Width - padX, dividerY);
+
+        // Bottom 4 borderless inline KPIs
+        if (kpis.Length == 0) return;
+        var kpiTop = dividerY + ThemePalette.Scale(this, 8);
+        var kpiH = Math.Max(34, Height - kpiTop - ThemePalette.Scale(this, 8));
+        var usableW = Math.Max(100, Width - padX * 2);
+        var colW = usableW / kpis.Length;
+        using var vLine = new Pen(Color.FromArgb(palette.Dark ? 90 : 140, palette.Border), 1f);
+
+        for (var i = 0; i < kpis.Length; i++)
+        {
+            var x = padX + i * colW;
+            var w = i == kpis.Length - 1 ? Width - padX - x : colW;
+            if (i > 0) g.DrawLine(vLine, x, kpiTop + 4, x, kpiTop + kpiH - 4);
+
+            var innerX = x + (i == 0 ? 0 : ThemePalette.Scale(this, 12));
+            var innerW = Math.Max(30, w - (i == 0 ? 8 : ThemePalette.Scale(this, 18)));
+            var lblH = ThemePalette.Scale(this, 14);
+            var valH = ThemePalette.Scale(this, 22);
+            var item = kpis[i];
+
+            TextRenderer.DrawText(g, item.Label, kpiLabelFont, new Rectangle(innerX, kpiTop, innerW, lblH), palette.TextMuted,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, item.Value, kpiValFont, new Rectangle(innerX, kpiTop + lblH, innerW, valH), palette.TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, item.Sub, kpiSubFont, new Rectangle(innerX, kpiTop + lblH + valH, innerW, Math.Max(14, kpiH - lblH - valH)), palette.TextSecondary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            UiAnimator.Cancel(scoreAnimKey);
+            nameFont.Dispose();
+            subFont.Dispose();
+            scoreNumFont.Dispose();
+            kpiLabelFont.Dispose();
+            kpiValFont.Dispose();
+            kpiSubFont.Dispose();
+        }
         base.Dispose(disposing);
     }
 }
