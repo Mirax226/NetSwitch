@@ -493,6 +493,46 @@ internal static class AdditionalCases
             copy.CustomWatchlist.Add(new("Test", "9.9.9.9", 443));
             copy.LocationProfiles.Add(new("Office", "10.0.0.1", "Balanced"));
             Require(copy.CustomWatchlist.Count == s.CustomWatchlist.Count + 1 && s.LocationProfiles.Count == 0 && copy.TrayIconStyle == "StatusColor");
+            Require(s.MultiWanDownloaderEnabled && s.DownloadSuggestionEnabled && s.DownloadStreamsPerAdapter == 4);
+        });
+        yield return ("DownloadPlanner splits files across multi-WAN blocks and handles non-splittable", () =>
+        {
+            var single = DownloadPlanner.PlanBlocks(10_000_000, splittable: false, networkCount: 3);
+            Require(single.Length == 1 && single[0].RangeStart == 0 && single[0].RangeEnd == 9_999_999);
+            var multi = DownloadPlanner.PlanBlocks(40L * 1024 * 1024, splittable: true, networkCount: 2, streamsPerNetwork: 4);
+            Require(multi.Length >= 8 && multi[0].RangeStart == 0 && multi[^1].RangeEnd == 40L * 1024 * 1024 - 1);
+            for (var i = 1; i < multi.Length; i++)
+                Require(multi[i].RangeStart == multi[i - 1].RangeEnd!.Value + 1);
+        });
+        yield return ("DownloadPlanner.NextBlock avoids failing adapters and races slow tail blocks", () =>
+        {
+            var blocks = DownloadPlanner.PlanBlocks(3L * 1024 * 1024, splittable: true, networkCount: 2, streamsPerNetwork: 1);
+            var avoid = new Dictionary<int, string> { [0] = "nicA" };
+            var pick1 = DownloadPlanner.NextBlock(blocks, "nicA", avoid);
+            Require(pick1 is { IsTailRace: false } && pick1.Value.Block.Index == 1);
+            // Mark all blocks downloading on nicB except completed ones; nicA should tail-race the one with most remaining bytes
+            blocks[0].Status = BlockStatus.Completed;
+            blocks[1].Status = BlockStatus.Downloading; blocks[1].OwnerAdapterId = "nicB"; blocks[1].BytesDownloaded = 900_000;
+            blocks[2].Status = BlockStatus.Downloading; blocks[2].OwnerAdapterId = "nicB"; blocks[2].BytesDownloaded = 100_000;
+            var race = DownloadPlanner.NextBlock(blocks, "nicA", new Dictionary<int, string>(), allowTailRace: true);
+            Require(race is { IsTailRace: true } && race.Value.Block.Index == 2);
+        });
+        yield return ("DownloadUrlClassifier detects downloadable files, ignores web pages and excluded domains", () =>
+        {
+            var zip = DownloadUrlClassifier.Analyze("https://cdn.example.com/files/archive-v2.zip");
+            Require(zip is { FileName: "archive-v2.zip", Category: DownloadCategory.Compressed });
+            var gh = DownloadUrlClassifier.Analyze("https://github.com/org/repo/releases/download/v1.0/app-setup.exe");
+            Require(gh is { Category: DownloadCategory.Programs });
+            Require(DownloadUrlClassifier.Analyze("https://example.com/blog/article") is null);
+            Require(DownloadUrlClassifier.Analyze("https://cdn.example.com/files/archive-v2.zip", "example.com") is null);
+        });
+        yield return ("DownloadFileNaming parses RFC-5987 Content-Disposition and avoids filename collisions", () =>
+        {
+            Require(DownloadFileNaming.ParseContentDisposition("attachment; filename*=UTF-8''my%20file.iso") == "my file.iso");
+            Require(DownloadFileNaming.ParseContentDisposition("attachment; filename=\"installer.msi\"") == "installer.msi");
+            Require(DownloadFileNaming.Categorize("ubuntu-24.04.iso") == DownloadCategory.DiskImages);
+            var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\Downloads\a.zip", @"C:\Downloads\a (1).zip" };
+            Require(DownloadFileNaming.UniquePath(@"C:\Downloads", "a.zip", existing.Contains) == @"C:\Downloads\a (2).zip");
         });
     }
 

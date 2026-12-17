@@ -19,6 +19,8 @@ internal static class Preferences
     internal static string AppUsage => Path.Combine(Folder, "app-usage.json");
     internal static string UptimeHistory => Path.Combine(Folder, "uptime-history.json");
     internal static string OptimizerJournal => Path.Combine(Folder, "optimizer-journal.json");
+    internal static string DownloadsState => Path.Combine(Folder, "downloads.json");
+    internal static string DefaultDownloadFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
 
     internal static Settings ExportPortable(Settings source) => Validate(source.DeepCopy()) with
     {
@@ -53,6 +55,9 @@ internal static class Preferences
             settings.Language is not ("English" or "فارسی") ||
             settings.TrayIconStyle is not ("BrandBadge" or "StatusColor") ||
             settings.SwitchUndoSeconds is < 3 or > 60 ||
+            settings.DownloadStreamsPerAdapter is < 1 or > 16 ||
+            settings.MaxConcurrentDownloads is < 1 or > 8 ||
+            !double.IsFinite(settings.DownloadSpeedLimitMbPerSec) || settings.DownloadSpeedLimitMbPerSec is < 0 or > 500 ||
             !double.IsFinite(settings.SpikeAlertMbPerSec) || settings.SpikeAlertMbPerSec is < 0.5 or > 500 ||
             settings.Priority is null || settings.LocationProfiles is null || settings.CustomWatchlist is null ||
             settings.Adapters is null || settings.Adapters.Any(pair => pair.Value is null || pair.Value.Alias is null))

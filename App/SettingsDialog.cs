@@ -34,9 +34,13 @@ internal sealed class SettingsDialog : Form
     private readonly ToggleSwitch widgetHideFullscreenSwitch = new() { Text = "Auto-hide Mini Widget during fullscreen apps & games" };
     private readonly ToggleSwitch locationProfilesSwitch = new() { Text = "Location Profiles (auto-apply preset by SSID or Gateway)" };
     private readonly ToggleSwitch switchHooksSwitch = new() { Text = "Run custom command / script on network switch" };
+    private readonly ToggleSwitch multiWanDownloaderSwitch = new() { Text = "Enable Multi-WAN Download Manager (Plexo Engine — combine all networks)" };
+    private readonly ToggleSwitch downloadSuggestSwitch = new() { Text = "Suggest Multi-WAN download when copying file links" };
     private readonly TextBox txtSwitchHook = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
     private readonly TextBox txtWatchlist = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
     private readonly TextBox txtLocationProfiles = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
+    private readonly TextBox txtDownloadFolder = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
+    private readonly TextBox txtDownloadExcluded = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
 
     private readonly FluentStepper numInterval = Stepper(2, 300, 1, 0, "s");
     private readonly FluentStepper numTimeout = Stepper(200, 10000, 100, 0, "ms");
@@ -53,6 +57,9 @@ internal sealed class SettingsDialog : Form
     private readonly FluentStepper numSpeedKb = Stepper(8, 1024, 32, 0, "KB");
     private readonly FluentStepper numUndoSeconds = Stepper(3, 60, 1, 0, "s");
     private readonly FluentStepper numSpikeMb = Stepper(0.5m, 500, 0.5m, 1, "MB/s");
+    private readonly FluentStepper numDlStreams = Stepper(1, 16, 1, 0, "streams");
+    private readonly FluentStepper numDlConcurrent = Stepper(1, 8, 1, 0, "files");
+    private readonly FluentStepper numDlSpeedLimit = Stepper(0, 500, 0.5m, 1, "MB/s");
 
     private readonly SmoothGrid targetsGrid = new() { Dock = DockStyle.Fill };
     private readonly TextBox txtSpeedUrl = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
@@ -449,6 +456,58 @@ internal sealed class SettingsDialog : Form
         autoCard.Controls.Add(autoTable);
         stack.Controls.Add(autoCard);
 
+        // Card 4: Multi-WAN Downloader (Plexo Engine)
+        var dlCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 10), Margin = new(0, 10, 0, 6) };
+        dlCard.ApplyTheme(palette);
+        var dlTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 8, BackColor = palette.Surface };
+        dlTable.ColumnStyles.Add(new(SizeType.Percent, 100));
+        dlTable.ColumnStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 148)));
+        var h4 = new Label { Text = "MULTI-WAN DOWNLOADER (PLEXO ENGINE)", UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) };
+        dlTable.Controls.Add(h4, 0, 0); dlTable.SetColumnSpan(h4, 2);
+
+        AddToggleRow(dlTable, 1, multiWanDownloaderSwitch);
+        AddToggleRow(dlTable, 2, downloadSuggestSwitch);
+
+        void AddLabeledStepper(int row, string lbl, FluentStepper st)
+        {
+            st.ApplyTheme(palette);
+            st.Dock = DockStyle.Fill;
+            st.Margin = new(0, 2, 0, 4);
+            dlTable.Controls.Add(new Label { Text = lbl, UseMnemonic = false, AutoSize = true, ForeColor = palette.TextPrimary, Margin = new(0, 7, 8, 4) }, 0, row);
+            dlTable.Controls.Add(st, 1, row);
+        }
+        AddLabeledStepper(3, "Parallel streams per network", numDlStreams);
+        AddLabeledStepper(4, "Max concurrent downloads", numDlConcurrent);
+        AddLabeledStepper(5, "Global speed limit (0 = unlimited)", numDlSpeedLimit);
+
+        txtDownloadFolder.BackColor = palette.SurfaceAlt;
+        txtDownloadFolder.ForeColor = palette.TextPrimary;
+        var dlFolderRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 2, BackColor = palette.Surface, Margin = new(0, 2, 0, 6) };
+        dlFolderRow.ColumnStyles.Add(new(SizeType.Percent, 100));
+        dlFolderRow.ColumnStyles.Add(new(SizeType.AutoSize));
+        dlFolderRow.Controls.Add(new Label { Text = "Default Download Folder (blank = Windows Downloads):", UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary }, 0, 0);
+        dlFolderRow.SetColumnSpan(dlFolderRow.Controls[0], 2);
+        var dlBrowse = new RoundedButton { Text = "Browse…", Variant = ButtonVariant.Ghost, Margin = new(6, 0, 0, 0) };
+        dlBrowse.ApplyTheme(palette);
+        dlBrowse.Click += (_, _) =>
+        {
+            using var fbd = new FolderBrowserDialog { SelectedPath = string.IsNullOrWhiteSpace(txtDownloadFolder.Text) ? Preferences.DefaultDownloadFolder : txtDownloadFolder.Text };
+            if (fbd.ShowDialog(this) == DialogResult.OK) txtDownloadFolder.Text = fbd.SelectedPath;
+        };
+        dlFolderRow.Controls.Add(txtDownloadFolder, 0, 1);
+        dlFolderRow.Controls.Add(dlBrowse, 1, 1);
+        dlTable.Controls.Add(dlFolderRow, 0, 6); dlTable.SetColumnSpan(dlFolderRow, 2);
+
+        txtDownloadExcluded.BackColor = palette.SurfaceAlt;
+        txtDownloadExcluded.ForeColor = palette.TextPrimary;
+        var dlExclRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2, BackColor = palette.Surface, Margin = new(0) };
+        dlExclRow.Controls.Add(new Label { Text = "Excluded domains for download suggestions (comma-separated, e.g. example.com, internal.local):", UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
+        dlExclRow.Controls.Add(txtDownloadExcluded);
+        dlTable.Controls.Add(dlExclRow, 0, 7); dlTable.SetColumnSpan(dlExclRow, 2);
+
+        dlCard.Controls.Add(dlTable);
+        stack.Controls.Add(dlCard);
+
         page.Controls.Add(stack);
         return page;
     }
@@ -572,6 +631,13 @@ internal sealed class SettingsDialog : Form
         widgetHideFullscreenSwitch.Checked = source.MiniWidgetHideFullscreen;
         locationProfilesSwitch.Checked = source.LocationProfilesEnabled;
         switchHooksSwitch.Checked = source.SwitchHooksEnabled;
+        multiWanDownloaderSwitch.Checked = source.MultiWanDownloaderEnabled;
+        downloadSuggestSwitch.Checked = source.DownloadSuggestionEnabled;
+        txtDownloadFolder.Text = source.DownloadFolder;
+        txtDownloadExcluded.Text = source.DownloadExcludedDomains;
+        SetClamp(numDlStreams, source.DownloadStreamsPerAdapter);
+        SetClamp(numDlConcurrent, source.MaxConcurrentDownloads);
+        SetClamp(numDlSpeedLimit, (decimal)source.DownloadSpeedLimitMbPerSec);
         txtSwitchHook.Text = source.SwitchHookCommand;
         txtLocationProfiles.Text = string.Join("; ", (source.LocationProfiles ?? []).Select(p => $"{p.Name}={p.MatchSsidOrGateway}={p.PresetName}"));
         txtWatchlist.Text = string.Join("; ", (source.CustomWatchlist ?? []).Select(w => $"{w.Name}={w.Host}:{w.Port}"));
@@ -726,6 +792,13 @@ internal sealed class SettingsDialog : Form
         LocationProfiles = ParseLocationProfiles(txtLocationProfiles.Text),
         SwitchHooksEnabled = switchHooksSwitch.Checked,
         SwitchHookCommand = txtSwitchHook.Text.Trim(),
+        MultiWanDownloaderEnabled = multiWanDownloaderSwitch.Checked,
+        DownloadSuggestionEnabled = downloadSuggestSwitch.Checked,
+        DownloadFolder = txtDownloadFolder.Text.Trim(),
+        DownloadStreamsPerAdapter = (int)numDlStreams.Value,
+        MaxConcurrentDownloads = (int)numDlConcurrent.Value,
+        DownloadSpeedLimitMbPerSec = (double)numDlSpeedLimit.Value,
+        DownloadExcludedDomains = txtDownloadExcluded.Text.Trim(),
         CustomWatchlist = ParseWatchlist(txtWatchlist.Text),
         IntervalSeconds = (int)numInterval.Value,
         TimeoutMs = (int)numTimeout.Value,

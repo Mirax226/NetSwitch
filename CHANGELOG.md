@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.1.0 — 2026-12-17
+
+### Multi-WAN Bonded Download Accelerator (Plexo Engine) & Download Manager
+- **Multi-WAN Bandwidth Aggregation Engine (`Core/DownloadPlanner.cs`, `App/MultiWanDownloader.cs`)**: Combines all active physical network connections (Ethernet, Wi-Fi, USB tethering, Mobile, or System/Proxy) simultaneously using parallel HTTP `Range` blocks (`1–8 MiB`), direct random-access disk writes (`RandomAccess.WriteAsync`), automatic faster-NIC work-stealing, speculative tail racing on slow trailing blocks, Pause/Resume across restarts, expired URL replacement, global speed limiting, and **Slow Mode** (`1.5 MB/s` cap for calls/gaming).
+- **Flagship Minimalist Download Manager (`App/DownloadManagerDialog.cs`, `Ctrl+J`)**: Features a live combined-speed pill, interactive color-coded **Multi-WAN Bonding Network Chips** (click any adapter to include/exclude), custom-painted **Multi-Network Segmented Chunk Progress Map** in every row, status/category/search filters, per-adapter live speed breakdown, `NewDownloadDialog` with live URL header probing, and `Batch Add` multi-URL queueing.
+- **Smart Clipboard Download Suggestion (`App/DownloadCatcher.cs`, `App/DownloadSuggestToast.cs`)**: Zero-CPU Win32 clipboard listener (`WM_CLIPBOARDUPDATE`) detects copied downloadable file links (`.zip`, `.exe`, `.iso`, `.mp4`, GitHub releases, etc.) and pops a sleek **Fast Download / Options** suggestion toast.
+- **Full Enable/Disable Controls (`Settings → Features & Automation`)**: Both **Multi-WAN Download Manager** and **Smart Download Link Suggestions** have dedicated ON/OFF toggles (enabled by default) along with customizable streams per network, concurrency, speed limit, default folder, and excluded domains.
+
 ## v2.0.0 — 2026-12-17
 
 ### Complete Network Intelligence, Insights & Automation Suite

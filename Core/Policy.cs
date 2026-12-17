@@ -115,6 +115,14 @@ public sealed record Settings
     [Browsable(false)] public bool MiniWidgetHideFullscreen { get; set; } = true;
     [Browsable(false)] public bool SoundAlertsEnabled { get; set; } = true;
     [Browsable(false)] public bool QuietMode { get; set; } = false;
+    [Browsable(false)] public bool MultiWanDownloaderEnabled { get; set; } = true;
+    [Browsable(false)] public bool DownloadSuggestionEnabled { get; set; } = true;
+    [Browsable(false)] public string DownloadFolder { get; set; } = "";
+    [Browsable(false)] public int DownloadStreamsPerAdapter { get; set; } = 4;
+    [Browsable(false)] public int MaxConcurrentDownloads { get; set; } = 3;
+    [Browsable(false)] public double DownloadSpeedLimitMbPerSec { get; set; } = 0;
+    [Browsable(false)] public bool DownloadSlowMode { get; set; } = false;
+    [Browsable(false)] public string DownloadExcludedDomains { get; set; } = "";
     [Browsable(false)] public List<WatchTarget> CustomWatchlist { get; set; } =
     [
         new("Cloudflare", "1.1.1.1", 443),

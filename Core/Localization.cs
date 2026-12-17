@@ -24,7 +24,10 @@ public static class Strings
         ["Paused"] = "متوقف",
         ["Recovery Pending"] = "نیاز به بازیابی",
         ["Quiet Mode"] = "حالت سکوت",
-        ["Undo Switch"] = "بازگشت سوییچ"
+        ["Undo Switch"] = "بازگشت سوییچ",
+        ["Downloads"] = "دانلودها",
+        ["Fast Download"] = "دانلود سریع",
+        ["Slow Mode"] = "حالت آرام"
     };
 
     public static string T(string key, string? language)

@@ -34,7 +34,8 @@ internal static class Program
             ("Portable settings export strips device mappings and import preserves local adapters", PortableConfig),
             ("Windows 11 TrayFlyout initializes and renders in dark and light themes", TrayFlyoutTest),
             ("Floating MiniWidget initializes and renders live traffic in dark and light themes", MiniWidgetTest),
-            ("FluentStepper, InsightsDialog (5 tabs), and SwitchToast render in dark and light themes", V2UiComponentsTest)
+            ("FluentStepper, InsightsDialog (5 tabs), and SwitchToast render in dark and light themes", V2UiComponentsTest),
+            ("Multi-WAN Download Manager completes HTTP Range download byte-accurately and renders UI", DownloadManagerTest)
         };
         var errors = 0;
         var blocked = 0;
@@ -631,6 +632,156 @@ internal static class Program
             using var b2 = statusIcon.ToBitmap(); b2.Save(Path.Combine(captureDir, "tray-icon-status.png"));
         }
     }
+
+    private static void DownloadManagerTest()
+    {
+        // 1. Live local HTTP Range server (TcpListener on 127.0.0.1:0 — zero URL ACL needed)
+        var payload = new byte[1_200_000];
+        Random.Shared.NextBytes(payload);
+        var expectedHash = Convert.ToHexString(SHA256.HashData(payload));
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var serverCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        var serverTask = Task.Run(async () =>
+        {
+            while (!serverCts.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await listener.AcceptTcpClientAsync(serverCts.Token); }
+                catch { break; }
+                _ = Task.Run(async () =>
+                {
+                    using var c = client;
+                    await using var stream = c.GetStream();
+                    using var reader = new StreamReader(stream, System.Text.Encoding.ASCII, leaveOpen: true);
+                    var reqLine = await reader.ReadLineAsync(serverCts.Token);
+                    if (string.IsNullOrEmpty(reqLine)) return;
+                    var isHead = reqLine.StartsWith("HEAD ", StringComparison.OrdinalIgnoreCase);
+                    long? rStart = null, rEnd = null;
+                    while (true)
+                    {
+                        var line = await reader.ReadLineAsync(serverCts.Token);
+                        if (string.IsNullOrEmpty(line)) break;
+                        if (line.StartsWith("Range: bytes=", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var parts = line["Range: bytes=".Length..].Trim().Split('-');
+                            if (long.TryParse(parts[0], out var s)) rStart = s;
+                            if (parts.Length > 1 && long.TryParse(parts[1], out var e)) rEnd = e;
+                        }
+                    }
+
+                    byte[] header;
+                    if (rStart.HasValue)
+                    {
+                        var start = Math.Clamp(rStart.Value, 0, payload.Length - 1);
+                        var end = rEnd.HasValue ? Math.Clamp(rEnd.Value, start, payload.Length - 1) : payload.Length - 1;
+                        var len = end - start + 1;
+                        header = System.Text.Encoding.ASCII.GetBytes(
+                            $"HTTP/1.1 206 Partial Content\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{payload.Length}\r\nContent-Length: {len}\r\nContent-Disposition: attachment; filename=\"sample-archive.zip\"\r\nConnection: close\r\n\r\n");
+                        await stream.WriteAsync(header, serverCts.Token);
+                        if (!isHead) await stream.WriteAsync(payload.AsMemory((int)start, (int)len), serverCts.Token);
+                    }
+                    else
+                    {
+                        header = System.Text.Encoding.ASCII.GetBytes(
+                            $"HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Length: {payload.Length}\r\nContent-Disposition: attachment; filename=\"sample-archive.zip\"\r\nConnection: close\r\n\r\n");
+                        await stream.WriteAsync(header, serverCts.Token);
+                        if (!isHead) await stream.WriteAsync(payload, serverCts.Token);
+                    }
+                    await stream.FlushAsync(serverCts.Token);
+                }, serverCts.Token);
+            }
+        });
+
+        var tempDir = Directory.CreateTempSubdirectory("NetSwitch-dl-test-");
+        try
+        {
+            var adapterType = Type("Adapter");
+            var mgrType = Type("MultiWanDownloadManager");
+            var listAdapterType = typeof(IReadOnlyList<>).MakeGenericType(adapterType);
+            var getAdaptersType = typeof(Func<>).MakeGenericType(listAdapterType);
+            var emptyAdapters = Array.CreateInstance(adapterType, 0);
+            var getAdaptersDel = Delegate.CreateDelegate(getAdaptersType,
+                typeof(Program).GetMethod(nameof(ReturnEmptyAdapters), Internal)!.MakeGenericMethod(adapterType));
+            Func<Settings> getSettings = () => new Settings();
+
+            using var manager = (IDisposable)Activator.CreateInstance(mgrType, Internal, null, [getAdaptersDel, getSettings, false], null)!;
+            var enqueue = mgrType.GetMethod("Enqueue", Internal)!;
+            var getWorker = mgrType.GetMethod("GetWorkerTask", Internal)!;
+            var sysId = (string)mgrType.GetField("SystemAdapterId", Internal)!.GetValue(null)!;
+
+            var url = $"http://127.0.0.1:{port}/sample-archive.zip";
+            var item = enqueue.Invoke(manager, [url, tempDir.FullName, "sample-archive.zip", new[] { sysId }, 4, 0.0, true, 128L * 1024])!;
+            var itemId = (string)item.GetType().GetProperty("Id")!.GetValue(item)!;
+            var worker = (Task)getWorker.Invoke(manager, [itemId])!;
+            Require(worker.Wait(TimeSpan.FromSeconds(15)), "Multi-WAN HTTP Range download timed out.");
+
+            var status = (DownloadStatus)item.GetType().GetProperty("Status")!.GetValue(item)!;
+            var destPath = (string)item.GetType().GetProperty("DestinationPath")!.GetValue(item)!;
+            var blocks = (DownloadBlock[])item.GetType().GetProperty("Blocks")!.GetValue(item)!;
+            Require(status == DownloadStatus.Completed && File.Exists(destPath), $"Download did not complete cleanly (status={status}).");
+            Require(blocks.Length >= 4, $"Expected multi-block download (>=4 blocks), got {blocks.Length}.");
+            var actualHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(destPath)));
+            Require(actualHash == expectedHash, "Downloaded multi-block file SHA-256 mismatch.");
+
+            // 2. Render & capture DownloadManagerDialog, NewDownloadDialog, and DownloadSuggestToast
+            var captureDir = Environment.GetEnvironmentVariable("NETSWITCH_CAPTURE_DIR");
+            var displayDelegateType = typeof(Func<,>).MakeGenericType(adapterType, typeof(string));
+            var displayDelegate = Delegate.CreateDelegate(displayDelegateType,
+                typeof(Program).GetMethod(nameof(AdapterNetName), Internal)!.MakeGenericMethod(adapterType));
+
+            foreach (var dark in new[] { true, false })
+            {
+                using var dlDlg = (Form)Activator.CreateInstance(Type("DownloadManagerDialog"), Internal, null,
+                    [manager, getAdaptersDel, displayDelegate, new Settings(), dark], null)!;
+                _ = dlDlg.Handle;
+                if (!string.IsNullOrWhiteSpace(captureDir))
+                {
+                    Directory.CreateDirectory(captureDir);
+                    dlDlg.StartPosition = FormStartPosition.Manual;
+                    dlDlg.Location = new Point(-32000, -32000);
+                    dlDlg.Show();
+                    SaveFormShot(dlDlg, Path.Combine(captureDir, dark ? "downloads-dark.png" : "downloads-light.png"));
+                    dlDlg.Hide();
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(captureDir))
+            {
+                var themePalette = Type("ThemePalette").GetMethod("For", Internal)!.Invoke(null, [true])!;
+                using var newDlg = (Form)Activator.CreateInstance(Type("NewDownloadDialog"), Internal, null,
+                    [emptyAdapters, displayDelegate, new Settings(), themePalette, "https://github.com/example/release/download/v2.1/installer.exe"], null)!;
+                newDlg.StartPosition = FormStartPosition.Manual;
+                newDlg.Location = new Point(-32000, -32000);
+                newDlg.Show();
+                SaveFormShot(newDlg, Path.Combine(captureDir, "new-download-dark.png"));
+                newDlg.Hide();
+
+                using var suggestToast = (Form)Activator.CreateInstance(Type("DownloadSuggestToast"), Internal, null, [], null)!;
+                var showSuggest = Type("DownloadSuggestToast").GetMethod("ShowSuggestion", Internal)!;
+                Action<DownloadLinkSuggestion> noopSuggest = _ => { };
+                showSuggest.Invoke(suggestToast, [
+                    new DownloadLinkSuggestion("https://cdn.example.com/ubuntu-24.04.iso", "ubuntu-24.04.iso", DownloadCategory.DiskImages),
+                    2, "Office Fiber + Mirax 5G", noopSuggest, noopSuggest
+                ]);
+                suggestToast.Location = new Point(-32000, -32000);
+                SaveFormShot(suggestToast, Path.Combine(captureDir, "download-suggest-dark.png"));
+                suggestToast.Hide();
+            }
+        }
+        finally
+        {
+            serverCts.Cancel();
+            listener.Stop();
+            try { serverTask.Wait(1000); } catch { }
+            try { tempDir.Delete(recursive: true); } catch { }
+        }
+    }
+
+    private static IReadOnlyList<T> ReturnEmptyAdapters<T>() => Array.Empty<T>();
 
     private static Type Type(string name) => App.GetType($"NetSwitch.{name}", throwOnError: true)!;
     private static IEnumerable<Control> Descendants(Control root) =>

@@ -54,6 +54,7 @@ internal sealed class Dashboard : Form
     private readonly RoundedButton historyButton = new() { Text = "History", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton settingsButton = new() { Text = "Settings", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton widgetButton = new() { Text = "Widget", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton downloadsButton = new() { Text = "Downloads", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton insightsButton = new() { Text = "Insights", Variant = ButtonVariant.Ghost };
 
     private readonly RoundedButton moveUpButton = new() { Text = "↑", Variant = ButtonVariant.Ghost };
@@ -86,6 +87,10 @@ internal sealed class Dashboard : Form
     private readonly UptimeTracker uptimeTracker;
     private readonly ProcessTrafficMonitor processTraffic = new();
     private readonly SpikeDetector spikeDetector = new();
+    private readonly DownloadCatcher downloadCatcher = new();
+    private readonly MultiWanDownloadManager downloadManager;
+    private DownloadSuggestToast? downloadSuggestToast;
+    private DownloadManagerDialog? downloadDialog;
     private readonly ConcurrentDictionary<string, GatewayCheckResult> gatewayResults = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CaptivePortalResult> portalResults = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> dnsFailStreak = new(StringComparer.Ordinal);
@@ -129,6 +134,10 @@ internal sealed class Dashboard : Form
         usageStore = new(soak is null ? SafeRead<DailyUsageEntry[]>(Preferences.UsageHistory) : null);
         appUsageStore = new(soak is null ? SafeRead<AppUsageEntry[]>(Preferences.AppUsage) : null);
         uptimeTracker = new(soak is null ? SafeRead<UptimeAdapterRecord[]>(Preferences.UptimeHistory) : null);
+        downloadManager = new(
+            () => snapshot?.Networks.Select(n => n.Adapter).ToArray() ?? [],
+            () => settings,
+            persist: soak is null);
 
         appIcon = BrandIcons.LoadAppIcon();
         Icon = appIcon;
@@ -158,6 +167,7 @@ internal sealed class Dashboard : Form
         if (Program.WakeMessage != 0)
             _ = ChangeWindowMessageFilterEx(Handle, Program.WakeMessage, 1 /* MSGFLT_ALLOW */, IntPtr.Zero);
         SyncGlobalHotkey();
+        SyncDownloadCatcher();
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -190,6 +200,7 @@ internal sealed class Dashboard : Form
             case Keys.F5: CheckNow(); return true;
             case Keys.Control | Keys.D: ShowDiagnostics(Selected()?.Adapter.Id); return true;
             case Keys.Control | Keys.I: ShowInsights(); return true;
+            case Keys.Control | Keys.J: ShowDownloads(); return true;
             case Keys.Control | Keys.H: ShowHistory(); return true;
             case Keys.Control | Keys.Oemcomma: EditSettings(); return true;
             case Keys.Control | Keys.N: SwitchNextBest(); return true;
@@ -285,6 +296,7 @@ internal sealed class Dashboard : Form
         historyButton.Click += (_, _) => ShowHistory();
         diagnosticsButton.Click += (_, _) => ShowDiagnostics(Selected()?.Adapter.Id);
         insightsButton.Click += (_, _) => ShowInsights();
+        downloadsButton.Click += (_, _) => ShowDownloads();
         widgetButton.Click += (_, _) => ToggleMiniWidget();
         toggle.Click += (_, _) => TogglePause();
         checkNowButton.Click += (_, _) => CheckNow();
@@ -292,6 +304,7 @@ internal sealed class Dashboard : Form
         tips.SetToolTip(checkNowButton, "Run an immediate probe cycle now (F5)");
         tips.SetToolTip(toggle, "Pause or resume background connection monitoring");
         tips.SetToolTip(widgetButton, "Toggle compact floating mini widget (Ctrl+M)");
+        tips.SetToolTip(downloadsButton, "Multi-WAN Download Manager — combine all connections for faster downloads (Ctrl+J)");
         tips.SetToolTip(insightsButton, "App usage reports, 24h uptime, DNS benchmark, bufferbloat & quality optimizer (Ctrl+I)");
         tips.SetToolTip(diagnosticsButton, "Inspect live HTTPS probes, routes, and recommendations (Ctrl+D)");
         tips.SetToolTip(historyButton, "View switch history and reasons (Ctrl+H)");
@@ -299,7 +312,7 @@ internal sealed class Dashboard : Form
         tips.SetToolTip(armButton, "Approve Administrator access to let NetSwitch manage Windows routing metrics");
         tips.SetToolTip(restoreButton, "Restore original Windows route & interface metrics and disable switching");
 
-        foreach (var ctrl in new Control[] { historyButton, diagnosticsButton, insightsButton, widgetButton, toggle, checkNowButton })
+        foreach (var ctrl in new Control[] { historyButton, diagnosticsButton, insightsButton, downloadsButton, widgetButton, toggle, checkNowButton })
         {
             ctrl.Margin = new(4, 1, 0, 0);
             subRightFlow.Controls.Add(ctrl);
@@ -429,6 +442,7 @@ internal sealed class Dashboard : Form
         menu.Items.Add(new ToolStripSeparator());
         trayToggle = new ToolStripMenuItem("Pause", null, (_, _) => TogglePause());
         menu.Items.Add(trayToggle);
+        menu.Items.Add("Download Manager", null, (_, _) => { Open(); ShowDownloads(); });
         menu.Items.Add("Diagnostics", null, (_, _) => { Open(); ShowDiagnostics(Selected()?.Adapter.Id); });
         menu.Items.Add("Restore Original Settings", null, (_, _) => Restore());
         menu.Items.Add("Exit", null, (_, _) => Exit());
@@ -1476,6 +1490,8 @@ internal sealed class Dashboard : Form
             if (updated.TrayIconStyle != prevTrayStyle) RebuildTrayIcons();
             ApplyLocalization();
             SyncGlobalHotkey();
+            SyncDownloadCatcher();
+            downloadsButton.Visible = settings.MultiWanDownloaderEnabled;
             miniWidget?.ConfigureBehavior(settings.MiniWidgetEdgeSnap, settings.MiniWidgetHideFullscreen);
             Theme();
             await ResetMonitoring();
@@ -1580,6 +1596,8 @@ internal sealed class Dashboard : Form
         if (flyout is { IsDisposed: false }) flyout.ApplyTheme(palette);
         if (miniWidget is { IsDisposed: false }) miniWidget.ApplyTheme(palette);
         if (switchToast is { IsDisposed: false }) switchToast.ApplyTheme(palette);
+        if (downloadSuggestToast is { IsDisposed: false }) downloadSuggestToast.ApplyTheme(palette);
+        downloadsButton.Visible = settings.MultiWanDownloaderEnabled;
         ApplyLocalization();
 
         DrawSummary();
@@ -1610,6 +1628,7 @@ internal sealed class Dashboard : Form
         armButton.Text = Strings.T("Enable Switching", lang);
         toggle.Text = Strings.T(paused ? "Resume" : "Pause", lang);
         widgetButton.Text = Strings.T("Widget", lang);
+        downloadsButton.Text = Strings.T("Downloads", lang);
         insightsButton.Text = Strings.T("Insights", lang);
         diagnosticsButton.Text = Strings.T("Diagnostics", lang);
         historyButton.Text = Strings.T("History", lang);
@@ -1625,6 +1644,69 @@ internal sealed class Dashboard : Form
             GlobalHotkeyHelper.TryRegister(Handle, settings.GlobalHotkey);
         else
             GlobalHotkeyHelper.Unregister(Handle);
+    }
+
+    private void SyncDownloadCatcher()
+    {
+        if (soak is not null || !IsHandleCreated) return;
+        if (settings.MultiWanDownloaderEnabled && settings.DownloadSuggestionEnabled)
+            downloadCatcher.Register(Handle);
+        else
+            downloadCatcher.Unregister();
+    }
+
+    private void ShowDownloads(string? initialNewUrl = null)
+    {
+        if (!settings.MultiWanDownloaderEnabled) return;
+        try
+        {
+            if (downloadDialog is null || downloadDialog.IsDisposed)
+            {
+                downloadDialog = new DownloadManagerDialog(
+                    downloadManager,
+                    () => snapshot?.Networks.Select(n => n.Adapter).ToArray() ?? [],
+                    DisplayName,
+                    settings.DeepCopy(),
+                    IsDark());
+                downloadDialog.Show(this);
+            }
+            else
+            {
+                downloadDialog.Show();
+                downloadDialog.Activate();
+            }
+            if (!string.IsNullOrWhiteSpace(initialNewUrl))
+                downloadDialog.OpenNewDownloadDialog(initialNewUrl);
+        }
+        catch (Exception error) { status = $"Download Manager error: {error.Message}"; }
+    }
+
+    private void HandleClipboardUpdate()
+    {
+        if (soak is not null || settings.QuietMode || !settings.MultiWanDownloaderEnabled || !settings.DownloadSuggestionEnabled)
+            return;
+        var suggestion = downloadCatcher.InspectClipboard(settings.DownloadExcludedDomains);
+        if (suggestion is null) return;
+
+        var eligible = snapshot?.Networks.Where(n => n.Adapter.Physical && n.Adapter.Eligible && downloadManager.IsAdapterEnabled(n.Adapter.Id)).ToArray() ?? [];
+        var names = eligible.Length > 0 ? string.Join(" + ", eligible.Take(3).Select(n => DisplayName(n.Adapter))) : "System / Proxy";
+
+        downloadSuggestToast ??= new DownloadSuggestToast();
+        downloadSuggestToast.ApplyTheme(palette);
+        downloadSuggestToast.ShowSuggestion(
+            suggestion,
+            eligible.Length,
+            names,
+            fast =>
+            {
+                downloadManager.Enqueue(fast.Url, null, fast.FileName, null, startImmediately: true);
+                ShowDownloads();
+            },
+            cfg =>
+            {
+                Open();
+                ShowDownloads(cfg.Url);
+            });
     }
 
     private void ToggleQuietMode()
@@ -1852,6 +1934,11 @@ internal sealed class Dashboard : Form
             SwitchNextBest();
             return;
         }
+        if (message.Msg == DownloadCatcher.WmClipboardUpdate)
+        {
+            HandleClipboardUpdate();
+            return;
+        }
         base.WndProc(ref message);
         const int WmSettingChange = 0x001A;
         if (message.Msg == WmSettingChange && settings?.Theme == "Follow System" && IsDark() != currentDark)
@@ -1920,13 +2007,17 @@ internal sealed class Dashboard : Form
         }
         PersistAnalytics(force: true);
         GlobalHotkeyHelper.Unregister(Handle);
+        downloadCatcher.Unregister();
         UiAnimator.CancelAll();
         clock.Dispose();
         monitor.Dispose();
+        downloadManager.Dispose();
         tips.Dispose();
         flyout?.Dispose();
         miniWidget?.Dispose();
         switchToast?.Dispose();
+        downloadSuggestToast?.Dispose();
+        downloadDialog?.Dispose();
         tray.Visible = false;
         tray.ContextMenuStrip?.Dispose();
         tray.Dispose();
