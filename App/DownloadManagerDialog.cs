@@ -23,6 +23,8 @@ internal sealed class DownloadManagerDialog : Form
     private readonly ThemePalette palette;
     private readonly Dictionary<string, Color> adapterColors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> adapterLabels = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RoundedButton> chipButtons = new(StringComparer.Ordinal);
+    private string lastChipSignature = "";
     private readonly System.Windows.Forms.Timer uiTimer = new() { Interval = 350 };
 
     private readonly Icon? dialogIcon;
@@ -38,9 +40,9 @@ internal sealed class DownloadManagerDialog : Form
     private readonly RoundedButton newDownloadButton = new() { Text = "+ New Download", Variant = ButtonVariant.Primary };
 
     private readonly FlowLayoutPanel networkChipsFlow = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new(0) };
-    private readonly SegmentedBar filterBar = new("All", "Active", "Paused", "Completed");
-    private readonly ComboBox categoryCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 104 };
-    private readonly TextBox searchBox = new() { Width = 136, BorderStyle = BorderStyle.FixedSingle, PlaceholderText = "Search…" };
+    private readonly SegmentedBar filterBar = new("All", "Active", "Paused", "Done");
+    private readonly ComboBox categoryCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, DrawMode = DrawMode.OwnerDrawFixed, Width = 104 };
+    private readonly TextBox searchBox = new() { BorderStyle = BorderStyle.None, Dock = DockStyle.Fill };
 
     private readonly SmoothGrid grid = new() { Dock = DockStyle.Fill };
     private readonly ContextMenuStrip itemMenu = new();
@@ -82,7 +84,7 @@ internal sealed class DownloadManagerDialog : Form
         RefreshGrid();
 
         manager.Changed += OnManagerChanged;
-        uiTimer.Tick += (_, _) => { RefreshHeaderStats(); RefreshGrid(); };
+        uiTimer.Tick += (_, _) => { RefreshHeaderStats(); RefreshNetworkChips(); RefreshGrid(); };
         uiTimer.Start();
     }
 
@@ -95,7 +97,7 @@ internal sealed class DownloadManagerDialog : Form
     private void OnManagerChanged()
     {
         if (IsDisposed || !IsHandleCreated) return;
-        try { BeginInvoke(() => { if (!IsDisposed) { RefreshHeaderStats(); RefreshGrid(); } }); }
+        try { BeginInvoke(() => { if (!IsDisposed) { RefreshHeaderStats(); RefreshNetworkChips(); RefreshGrid(); } }); }
         catch { }
     }
 
@@ -169,23 +171,44 @@ internal sealed class DownloadManagerDialog : Form
         toolRow.ColumnStyles.Add(new(SizeType.Percent, 100));
         toolRow.ColumnStyles.Add(new(SizeType.AutoSize));
 
-        var filters = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new(0) };
+        var filters = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new(0) };
         filterBar.ApplyTheme(palette);
-        filterBar.Margin = new(0, 1, 10, 2);
+        filterBar.Margin = new(0, 1, 8, 2);
         filterBar.SelectedIndexChanged += (_, _) => RefreshGrid();
 
         categoryCombo.BackColor = palette.Surface;
         categoryCombo.ForeColor = palette.TextPrimary;
-        categoryCombo.Margin = new(0, 4, 8, 2);
+        categoryCombo.ItemHeight = ThemePalette.Scale(this, 22);
+        categoryCombo.Margin = new(0, 3, 8, 2);
+        categoryCombo.DrawItem += (_, e) =>
+        {
+            if (e.Index < 0) return;
+            var sel = (e.State & DrawItemState.Selected) != 0;
+            using var bg = new SolidBrush(sel ? palette.SelectionBack : palette.Surface);
+            e.Graphics.FillRectangle(bg, e.Bounds);
+            var txt = categoryCombo.Items[e.Index]?.ToString() ?? "";
+            TextRenderer.DrawText(e.Graphics, txt, Font, Rectangle.Inflate(e.Bounds, -4, 0), palette.TextPrimary,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        };
         foreach (var cat in Enum.GetValues<DownloadCategory>()) categoryCombo.Items.Add(cat);
         categoryCombo.SelectedIndex = 0;
         categoryCombo.SelectedIndexChanged += (_, _) => RefreshGrid();
 
+        var searchWrap = new CardPanel
+        {
+            Width = ThemePalette.Scale(this, 138),
+            Height = ThemePalette.Scale(this, 30),
+            Padding = new(8, 6, 8, 4),
+            Margin = new(0, 1, 8, 2)
+        };
+        searchWrap.ApplyTheme(palette);
         searchBox.BackColor = palette.Surface;
         searchBox.ForeColor = palette.TextPrimary;
-        searchBox.Margin = new(0, 4, 8, 2);
-        searchBox.TextChanged += (_, _) => RefreshGrid();
-        filters.Controls.AddRange([filterBar, categoryCombo, searchBox]);
+        searchBox.TextChanged += (_, _) => { searchWrap.Invalidate(); RefreshGrid(); };
+        searchBox.GotFocus += (_, _) => searchWrap.Invalidate();
+        searchBox.LostFocus += (_, _) => searchWrap.Invalidate();
+        searchWrap.Controls.Add(searchBox);
+        filters.Controls.AddRange([filterBar, categoryCombo, searchWrap]);
         toolRow.Controls.Add(filters, 0, 0);
 
         var bulkBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = new(0) };
@@ -318,39 +341,51 @@ internal sealed class DownloadManagerDialog : Form
 
     private void RefreshNetworkChips()
     {
-        networkChipsFlow.Controls.Clear();
         var speeds = manager.LiveSpeedByAdapter();
         var adapters = getAdapters().Where(a => a.Physical && a.Eligible).ToArray();
-        foreach (var a in adapters)
+        var sig = string.Join("|", adapters.Select(a => a.Id));
+
+        if (sig != lastChipSignature)
         {
-            var id = a.Id;
-            var enabled = manager.IsAdapterEnabled(id);
-            var col = adapterColors.GetValueOrDefault(id, palette.Accent);
-            var spd = speeds.GetValueOrDefault(id);
-            var label = spd > 0 ? $"● {displayName(a)} • {TrafficFormat.Rate(spd)}" : $"{(enabled ? "●" : "○")} {displayName(a)}";
-            var chip = new RoundedButton
+            lastChipSignature = sig;
+            AssignAdapterColors();
+            networkChipsFlow.Controls.Clear();
+            chipButtons.Clear();
+
+            foreach (var a in adapters)
             {
-                Text = label,
-                Variant = enabled ? ButtonVariant.Default : ButtonVariant.Ghost,
-                Margin = new(0, 0, 8, 4)
-            };
-            chip.ApplyTheme(palette);
-            chip.ForeColor = enabled ? col : palette.TextMuted;
-            chip.Click += (_, _) =>
+                var id = a.Id;
+                var chip = new RoundedButton { Margin = new(0, 0, 8, 4) };
+                chip.ApplyTheme(palette);
+                chip.Click += (_, _) =>
+                {
+                    manager.SetAdapterEnabled(id, !manager.IsAdapterEnabled(id));
+                    RefreshNetworkChips();
+                };
+                chipButtons[id] = chip;
+                networkChipsFlow.Controls.Add(chip);
+            }
+
+            if (adapters.Length == 0)
             {
-                manager.SetAdapterEnabled(id, !manager.IsAdapterEnabled(id));
-                RefreshNetworkChips();
-            };
-            networkChipsFlow.Controls.Add(chip);
+                networkChipsFlow.Controls.Add(new Label
+                {
+                    Text = "Using System / Proxy route (connect 2+ physical networks like Ethernet + Wi-Fi or USB Hotspot to combine speeds).",
+                    AutoSize = true, Font = subFont, ForeColor = palette.TextSecondary, Margin = new(0, 4, 0, 4)
+                });
+            }
         }
 
-        if (adapters.Length == 0)
+        foreach (var a in adapters)
         {
-            networkChipsFlow.Controls.Add(new Label
-            {
-                Text = "Using System / Proxy route (connect 2+ physical networks like Ethernet + Wi-Fi or USB Hotspot to combine speeds).",
-                AutoSize = true, Font = subFont, ForeColor = palette.TextSecondary, Margin = new(0, 4, 0, 4)
-            });
+            if (!chipButtons.TryGetValue(a.Id, out var chip)) continue;
+            var enabled = manager.IsAdapterEnabled(a.Id);
+            var col = adapterColors.GetValueOrDefault(a.Id, palette.Accent);
+            var spd = speeds.GetValueOrDefault(a.Id);
+            var nextText = spd > 0 ? $"● {displayName(a)} • {TrafficFormat.Rate(spd)}" : $"{(enabled ? "●" : "○")} {displayName(a)}";
+            if (chip.Text != nextText) chip.Text = nextText;
+            chip.Variant = enabled ? ButtonVariant.Default : ButtonVariant.Ghost;
+            chip.ForeColor = enabled ? col : palette.TextMuted;
         }
     }
 
@@ -714,10 +749,10 @@ internal sealed class NewDownloadDialog : Form
     private readonly TextBox fileNameBox = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
     private readonly TextBox folderBox = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
     private readonly Label probeLabel = new() { AutoSize = true };
-    private readonly CheckedListBox netList = new() { Dock = DockStyle.Fill, CheckOnClick = true, BorderStyle = BorderStyle.FixedSingle };
+    private readonly FlowLayoutPanel netStack = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
+    private readonly List<(string Id, ToggleSwitch Switch)> netToggles = [];
     private readonly FluentStepper streamsStepper = new() { Minimum = 1, Maximum = 16, Increment = 1, UnitSuffix = "streams" };
     private readonly FluentStepper limitStepper = new() { Minimum = 0, Maximum = 500, Increment = 0.5m, DecimalPlaces = 1, UnitSuffix = "MB/s" };
-    private readonly List<string> netIds = [];
 
     internal string ResultUrl => urlBox.Text.Trim();
     internal string ResultFileName => fileNameBox.Text.Trim();
@@ -728,10 +763,8 @@ internal sealed class NewDownloadDialog : Form
     {
         get
         {
-            var picked = new List<string>();
-            for (var i = 0; i < netList.Items.Count; i++)
-                if (netList.GetItemChecked(i) && i < netIds.Count) picked.Add(netIds[i]);
-            return picked.Count > 0 ? picked.ToArray() : [MultiWanDownloadManager.SystemAdapterId];
+            var picked = netToggles.Where(t => t.Switch.Checked).Select(t => t.Id).ToArray();
+            return picked.Length > 0 ? picked : [MultiWanDownloadManager.SystemAdapterId];
         }
     }
 
@@ -824,19 +857,21 @@ internal sealed class NewDownloadDialog : Form
         probeLabel.Margin = new(0, 2, 0, 8);
         root.Controls.Add(probeLabel, 0, 2);
 
-        // Network Bonding checklist
-        var netCard = new CardPanel { Dock = DockStyle.Fill, Padding = new(10), Margin = new(0, 0, 0, 10) };
+        // Network Bonding ToggleSwitches (crisp Dark & Light Fluent styling)
+        var netCard = new CardPanel { Dock = DockStyle.Fill, Padding = new(12, 10, 12, 10), Margin = new(0, 0, 0, 10) };
         netCard.ApplyTheme(palette);
-        netList.BackColor = palette.Surface;
-        netList.ForeColor = palette.TextPrimary;
-        foreach (var a in adapters.Where(a => a.Physical && a.Eligible))
+        netStack.BackColor = palette.Surface;
+        void AddNetToggle(string id, string label, bool checkedDefault)
         {
-            netIds.Add(a.Id);
-            netList.Items.Add($"{displayName(a)}  ({a.Kind})", true);
+            var sw = new ToggleSwitch { Text = label, Checked = checkedDefault, Width = ThemePalette.Scale(this, 500), Margin = new(0, 2, 0, 6) };
+            sw.ApplyTheme(palette);
+            netToggles.Add((id, sw));
+            netStack.Controls.Add(sw);
         }
-        netIds.Add(MultiWanDownloadManager.SystemAdapterId);
-        netList.Items.Add("System / Proxy Route (default Windows egress)", netIds.Count == 1);
-        netCard.Controls.Add(netList);
+        foreach (var a in adapters.Where(a => a.Physical && a.Eligible))
+            AddNetToggle(a.Id, $"{displayName(a)}  ({a.Kind})", true);
+        AddNetToggle(MultiWanDownloadManager.SystemAdapterId, "System / Proxy Route (default Windows egress)", netToggles.Count == 0);
+        netCard.Controls.Add(netStack);
         root.Controls.Add(netCard, 0, 3);
 
         // Steppers row

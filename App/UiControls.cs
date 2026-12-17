@@ -840,7 +840,7 @@ internal sealed class RoundedButton : Button
         else if (!Enabled && variant == ButtonVariant.Ghost)
         {
             bg = clearBg;
-            fg = palette.TextMuted;
+            fg = Color.FromArgb(115, palette.TextMuted);
             border = Color.Transparent;
         }
         else if (!Enabled)

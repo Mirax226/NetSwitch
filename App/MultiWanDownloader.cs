@@ -56,6 +56,7 @@ internal sealed class MultiWanDownloadManager : IDisposable
     private readonly List<DownloadItem> items = [];
     private readonly object listLock = new();
     private readonly ConcurrentDictionary<string, bool> disabledAdapters = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, long> minBlockOverrides = new(StringComparer.Ordinal);
     private volatile bool slowMode;
     private bool disposed;
     private long lastNotifyTicks;
@@ -221,12 +222,13 @@ internal sealed class MultiWanDownloadManager : IDisposable
             SpeedLimitMbPerSec = Math.Max(0, speedLimitMbPerSec ?? cfg.DownloadSpeedLimitMbPerSec)
         };
 
+        if (minBlockBytesOverride > 0) minBlockOverrides[item.Id] = minBlockBytesOverride;
         lock (listLock) items.Insert(0, item);
         SaveState();
         NotifyChanged(force: true);
 
         if (startImmediately)
-            StartItem(item, minBlockBytesOverride);
+            PumpQueue();
         return item;
     }
 
@@ -245,14 +247,21 @@ internal sealed class MultiWanDownloadManager : IDisposable
         }
         SaveState();
         NotifyChanged(force: true);
+        PumpQueue();
     }
 
     internal void Resume(string id)
     {
         var item = Find(id);
         if (item is null) return;
-        if (item.Status is DownloadStatus.Downloading or DownloadStatus.Probing or DownloadStatus.Completed) return;
-        StartItem(item, 0);
+        lock (item.Sync)
+        {
+            if (item.Status is DownloadStatus.Downloading or DownloadStatus.Probing or DownloadStatus.Completed) return;
+            item.Status = DownloadStatus.Queued;
+            item.Error = "";
+        }
+        NotifyChanged(force: true);
+        PumpQueue();
     }
 
     internal void Cancel(string id)
@@ -269,6 +278,7 @@ internal sealed class MultiWanDownloadManager : IDisposable
         }
         SaveState();
         NotifyChanged(force: true);
+        PumpQueue();
     }
 
     internal void ReplaceUrl(string id, string newUrl)
@@ -333,6 +343,31 @@ internal sealed class MultiWanDownloadManager : IDisposable
     {
         var eligible = getAdapters().Where(a => a.Physical && a.Eligible && IsAdapterEnabled(a.Id)).Select(a => a.Id).ToArray();
         return eligible.Length > 0 ? eligible : [SystemAdapterId];
+    }
+
+    private void PumpQueue()
+    {
+        if (disposed) return;
+        var maxConcurrent = Math.Clamp(getSettings().MaxConcurrentDownloads, 1, 8);
+        List<DownloadItem> toStart = [];
+        lock (listLock)
+        {
+            var active = items.Count(i => i.Status is DownloadStatus.Probing or DownloadStatus.Downloading);
+            if (active >= maxConcurrent) return;
+            foreach (var item in items.AsEnumerable().Reverse())
+            {
+                if (active >= maxConcurrent) break;
+                if (item.Status != DownloadStatus.Queued) continue;
+                item.Status = DownloadStatus.Probing;
+                toStart.Add(item);
+                active++;
+            }
+        }
+        foreach (var item in toStart)
+        {
+            var minOverride = minBlockOverrides.GetValueOrDefault(item.Id);
+            StartItem(item, minOverride);
+        }
     }
 
     private void StartItem(DownloadItem item, long minBlockBytesOverride)
@@ -457,9 +492,7 @@ internal sealed class MultiWanDownloadManager : IDisposable
                 double agg = 0;
                 foreach (var (aid, _) in activeTargets)
                 {
-                    var delta = bytesSinceTick.AddOrUpdate(aid, 0, (_, _) => 0);
-                    // exchange atomically
-                    if (bytesSinceTick.TryRemove(aid, out var removed)) delta = removed;
+                    var delta = bytesSinceTick.TryRemove(aid, out var removed) ? removed : 0L;
                     var spd = delta / dt;
                     item.SpeedByAdapter[aid] = spd;
                     agg += spd;
@@ -648,6 +681,7 @@ internal sealed class MultiWanDownloadManager : IDisposable
             item.SpeedByAdapter.Clear();
             SaveState();
             NotifyChanged(force: true);
+            PumpQueue();
         }
     }
 
