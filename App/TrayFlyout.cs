@@ -26,8 +26,8 @@ internal sealed class TrayFlyout : Form
     private readonly BrandBadge brandBadge = new();
     private readonly Label titleLabel = new() { AutoSize = true, Text = "NetSwitch" };
     private readonly StatusPill statePill = new();
-    private readonly RoundedButton quietButton = new() { Text = "Quiet", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton openButton = new() { Text = "Open ↗", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton quietButton = new() { Text = Strings.T("Quiet"), Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton openButton = new() { Text = Strings.T("Open ↗"), Variant = ButtonVariant.Ghost };
 
     private readonly CardPanel heroCard = new() { Dock = DockStyle.Fill, Padding = new(12, 10, 12, 10), Margin = new(0, 0, 0, 8) };
     private readonly TableLayoutPanel heroLayout = new() { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new(0) };
@@ -36,14 +36,14 @@ internal sealed class TrayFlyout : Form
     private readonly Label heroMetrics = new() { Dock = DockStyle.Top, AutoEllipsis = true };
     private readonly LatencySparkline miniSparkline = new();
 
-    private readonly SegmentedBar modeBar = new("Smart Auto", "Priority", "Manual");
+    private readonly SegmentedBar modeBar = new(Strings.T("Smart Auto"), Strings.T("Priority"), Strings.T("Manual"));
     private readonly ConnectionListControl connectionList = new() { Dock = DockStyle.Fill };
 
-    private readonly RoundedButton armButton = new() { Text = "Enable Switching", Variant = ButtonVariant.Primary };
-    private readonly RoundedButton pauseButton = new() { Text = "Pause", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton diagButton = new() { Text = "Diag", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton settingsButton = new() { Text = "Settings", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton exitButton = new() { Text = "Exit", Variant = ButtonVariant.Danger };
+    private readonly RoundedButton armButton = new() { Text = Strings.T("Enable Switching"), Variant = ButtonVariant.Primary };
+    private readonly RoundedButton pauseButton = new() { Text = Strings.T("Pause"), Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton diagButton = new() { Text = Strings.T("Diag"), Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton settingsButton = new() { Text = Strings.T("Settings"), Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton exitButton = new() { Text = Strings.T("Exit"), Variant = ButtonVariant.Danger };
 
     private readonly Font titleFont = new("Segoe UI Bold", 12.5f, FontStyle.Bold);
     private readonly Font heroNameFont = new("Segoe UI Semibold", 12f);
@@ -164,11 +164,11 @@ internal sealed class TrayFlyout : Form
         heroLayout.RowStyles.Add(new(SizeType.Percent, 100));
 
         heroName.Font = heroNameFont;
-        heroName.Text = "Scanning…";
+        heroName.Text = Strings.T("Scanning…");
         heroSub.Font = heroSubFont;
-        heroSub.Text = "Waiting for probe results";
+        heroSub.Text = Strings.T("Waiting for probe results");
         heroMetrics.Font = heroMetricsFont;
-        heroMetrics.Text = "Score —  •  Latency —  •  Speed —";
+        heroMetrics.Text = Strings.F("Score {0}  •  {1}  •  {2}", "—", "—", "—");
         miniSparkline.Margin = new(0, 4, 0, 0);
         heroLayout.Controls.Add(heroName, 0, 0);
         heroLayout.Controls.Add(heroSub, 0, 1);
@@ -214,7 +214,7 @@ internal sealed class TrayFlyout : Form
         armButton.Click += (_, _) => { HideImmediate(); onEnableSwitching(); };
         pauseButton.Click += (_, _) => onTogglePause();
         diagButton.Click += (_, _) => { HideImmediate(); if (onOpenInsights is not null) onOpenInsights(); else onOpenDiagnostics(); };
-        if (onOpenInsights is not null) diagButton.Text = "Tools";
+        if (onOpenInsights is not null) diagButton.Text = Strings.T("Tools");
         settingsButton.Click += (_, _) => { HideImmediate(); onOpenSettings(); };
         exitButton.Click += (_, _) => { HideImmediate(); onExit(); };
         footer.Controls.Add(armButton, 0, 0);
@@ -245,52 +245,78 @@ internal sealed class TrayFlyout : Form
         Invalidate(true);
     }
 
+    internal void ApplyLocalization()
+    {
+        openButton.Text = Strings.T("Open ↗");
+        quietButton.Text = Strings.T(quiet ? "Quiet ✓" : "Quiet");
+        modeBar.SetLabels(Strings.T("Smart Auto"), Strings.T("Priority"), Strings.T("Manual"));
+        armButton.Text = Strings.T(armed ? "✓ Active" : "Enable");
+        pauseButton.Text = Strings.T(paused ? "Resume" : "Pause");
+        diagButton.Text = Strings.T(onOpenInsights is not null ? "Tools" : "Diag");
+        settingsButton.Text = Strings.T("Settings");
+        exitButton.Text = Strings.T("Exit");
+        miniSparkline.RefreshLocalization();
+        connectionList.Invalidate();
+        Invalidate(true);
+    }
+
     internal void UpdateState(MonitorSnapshot? snap, Mode mode, bool isArmed, bool isPaused, bool recoveryPending, bool isQuiet = false)
     {
         snapshot = snap;
         armed = isArmed;
         paused = isPaused;
         quiet = isQuiet;
-        quietButton.Text = quiet ? "Quiet ✓" : "Quiet";
+        quietButton.Text = Strings.T(quiet ? "Quiet ✓" : "Quiet");
         quietButton.Variant = quiet ? ButtonVariant.Default : ButtonVariant.Ghost;
+        openButton.Text = Strings.T("Open ↗");
+        diagButton.Text = Strings.T(onOpenInsights is not null ? "Tools" : "Diag");
+        settingsButton.Text = Strings.T("Settings");
+        exitButton.Text = Strings.T("Exit");
 
         suppressModeEvent = true;
         modeBar.SelectedIndex = (int)mode;
         suppressModeEvent = false;
 
-        if (isPaused) statePill.SetState("Paused", palette.TextSecondary, palette.SurfaceAlt, pulse: false);
-        else if (recoveryPending && !isArmed) statePill.SetState("Recovery", palette.Warning, palette.WarningSoft, pulse: true);
-        else if (isArmed) statePill.SetState("Active", palette.Success, palette.SuccessSoft, pulse: true);
-        else statePill.SetState("Monitor", palette.Accent, palette.AccentSoft, pulse: false);
+        if (isPaused) statePill.SetState(Strings.T("Paused"), palette.TextSecondary, palette.SurfaceAlt, pulse: false);
+        else if (recoveryPending && !isArmed) statePill.SetState(Strings.T("Recovery"), palette.Warning, palette.WarningSoft, pulse: true);
+        else if (isArmed) statePill.SetState(Strings.T("Active"), palette.Success, palette.SuccessSoft, pulse: true);
+        else statePill.SetState(Strings.T("Monitor"), palette.Accent, palette.AccentSoft, pulse: false);
 
         armButton.Enabled = !isArmed;
-        armButton.Text = isArmed ? "✓ Active" : "Enable";
+        armButton.Text = Strings.T(isArmed ? "✓ Active" : "Enable");
         armButton.Variant = isArmed ? ButtonVariant.Success : ButtonVariant.Primary;
-        pauseButton.Text = isPaused ? "Resume" : "Pause";
+        pauseButton.Text = Strings.T(isPaused ? "Resume" : "Pause");
 
         var active = snap?.Networks.FirstOrDefault(n => n.Adapter.Id == snap.Active);
         var q = isPaused ? null : active?.Quality;
-        heroName.Text = active is null ? "No active connection" : displayName(active.Adapter);
-        var overlayText = snap?.Overlay == true ? (snap.OverlayManaged ? "  •  Proxy/TUN" : "  •  Unmanaged") : "";
+        heroName.Text = active is null ? Strings.T("No active connection") : displayName(active.Adapter);
+        var overlayText = snap?.Overlay == true ? (snap.OverlayManaged ? $"  •  {Strings.T("Proxy/TUN Managed")}" : $"  •  {Strings.T("Unmanaged Overlay")}") : "";
+        var activeHealthKey = isPaused ? "Paused" : q?.Status.ToString() ?? "Unknown";
         heroSub.Text = active is null
-            ? (snap?.RouteStatus ?? "Scanning interfaces…")
-            : $"{active.Adapter.Kind}  •  {(isPaused ? "Paused" : q?.Status.ToString() ?? "Unknown")}{overlayText}";
+            ? (snap?.RouteStatus ?? Strings.T("Scanning interfaces…"))
+            : $"{Strings.T(active.Adapter.Kind)}  •  {Strings.T(activeHealthKey)}{overlayText}";
         var scoreStr = q?.State.Score?.ToString() ?? "—";
         var latStr = q?.Latency is { } ms ? $"{ms:0.#} ms" : "—";
         var trafficStr = active?.Traffic is { } tr ? $"↓ {TrafficFormat.Rate(tr.RxBytesPerSec)}  ↑ {TrafficFormat.Rate(tr.TxBytesPerSec)}" :
             (q?.Mbps is { } mbps ? $"{mbps:0.#} Mb/s" : "—");
-        heroMetrics.Text = $"Score {scoreStr}  •  {latStr}  •  {trafficStr}";
+        heroMetrics.Text = Strings.F("Score {0}  •  {1}  •  {2}", scoreStr, latStr, trafficStr);
         miniSparkline.SetSamples(active is null ? "" : displayName(active.Adapter), active?.LatencyHistory ?? []);
 
-        var rows = snap?.Networks.Select(n => new ConnectionListControl.Item(
-            n.Adapter.Id,
-            displayName(n.Adapter),
-            n.Adapter.Kind,
-            n.Adapter.Id == snap.Active,
-            n.Adapter.Eligible && !isExcluded(n.Adapter.Id),
-            isExcluded(n.Adapter.Id) ? "Excluded" : isPaused ? "Paused" : !n.Adapter.Up ? "Offline" : n.Quality?.Status.ToString() ?? "Unknown",
-            isPaused ? null : n.Quality?.State.Score,
-            isPaused ? null : n.Quality?.Latency)).ToArray() ?? [];
+        var rows = snap?.Networks.Select(n =>
+        {
+            var hKey = isExcluded(n.Adapter.Id) ? "Excluded" : isPaused ? "Paused" : !n.Adapter.Up ? "Offline" : n.Quality?.Status.ToString() ?? "Unknown";
+            return new ConnectionListControl.Item(
+                n.Adapter.Id,
+                displayName(n.Adapter),
+                n.Adapter.Kind,
+                Strings.T(n.Adapter.Kind),
+                n.Adapter.Id == snap.Active,
+                n.Adapter.Eligible && !isExcluded(n.Adapter.Id),
+                hKey,
+                Strings.T(hKey),
+                isPaused ? null : n.Quality?.State.Score,
+                isPaused ? null : n.Quality?.Latency);
+        }).ToArray() ?? [];
         connectionList.SetItems(rows, isArmed && !isPaused);
     }
 
@@ -370,7 +396,7 @@ internal sealed class TrayFlyout : Form
 
     private sealed class ConnectionListControl : Control
     {
-        internal sealed record Item(string Id, string Name, string Kind, bool Active, bool Switchable, string Health, int? Score, double? Latency);
+        internal sealed record Item(string Id, string Name, string Kind, string KindLabel, bool Active, bool Switchable, string HealthKey, string HealthLabel, int? Score, double? Latency);
 
         private ThemePalette palette = ThemePalette.DarkTheme;
         private Item[] items = [];
@@ -469,7 +495,7 @@ internal sealed class TrayFlyout : Form
 
             if (items.Length == 0)
             {
-                TextRenderer.DrawText(g, "No physical connections detected.", subFont, ClientRectangle, palette.TextMuted,
+                TextRenderer.DrawText(g, Strings.T("No physical connections detected."), subFont, ClientRectangle, palette.TextMuted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 return;
             }
@@ -508,20 +534,20 @@ internal sealed class TrayFlyout : Form
                 var subRect = new Rectangle(textX, rect.Y + rect.Height / 2, textW, rect.Height / 2 - 4);
                 TextRenderer.DrawText(g, item.Name, nameFont, nameRect, palette.TextPrimary,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                TextRenderer.DrawText(g, $"{item.Kind}  •  {item.Health}", subFont, subRect, palette.TextSecondary,
+                TextRenderer.DrawText(g, $"{item.KindLabel}  •  {item.HealthLabel}", subFont, subRect, palette.TextSecondary,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-                var healthColor = item.Health is "Excellent" or "Good" ? palette.Success :
-                    item.Health is "Fair" or "Recovering" ? palette.Warning :
-                    item.Health is "Poor" or "Offline" ? palette.Danger : palette.TextMuted;
+                var healthColor = item.HealthKey is "Excellent" or "Good" ? palette.Success :
+                    item.HealthKey is "Fair" or "Recovering" ? palette.Warning :
+                    item.HealthKey is "Poor" or "Offline" ? palette.Danger : palette.TextMuted;
                 var showCue = hovered && item.Switchable && !item.Active;
-                var rightText = showCue ? (canSwitchNow ? "Switch →" : "Open ↗") : (item.Latency is { } ms ? $"{ms:0} ms" : item.Health);
+                var rightText = showCue ? Strings.T(canSwitchNow ? "Switch →" : "Open ↗") : (item.Latency is { } ms ? $"{ms:0} ms" : item.HealthLabel);
                 var rightColor = showCue ? palette.AccentLight : healthColor;
                 var rightRect = new Rectangle(rect.Right - rightW - 8, rect.Y + 4, rightW, rect.Height / 2);
                 TextRenderer.DrawText(g, rightText, metricFont, rightRect, rightColor,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
-                var scoreText = item.Score is { } s ? $"Score {s}" : (item.Active ? "Active" : "—");
+                var scoreText = item.Score is { } s ? Strings.F("Score {0}", s) : (item.Active ? Strings.T("Active") : "—");
                 var scoreRect = new Rectangle(rect.Right - rightW - 8, rect.Y + rect.Height / 2, rightW, rect.Height / 2 - 4);
                 TextRenderer.DrawText(g, scoreText, subFont, scoreRect, palette.TextSecondary,
                     TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);

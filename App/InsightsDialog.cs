@@ -28,7 +28,7 @@ internal sealed class InsightsDialog : Form
     private readonly Font badgeFont = new("Segoe UI Semibold", 8.25f);
 
     // Tab 1: App Usage & Data
-    private readonly SegmentedBar rangeBar = new("Today", "7 Days", "30 Days", "All Time");
+    private readonly SegmentedBar rangeBar = new(Strings.T("Today"), Strings.T("7 Days"), Strings.T("30 Days"), Strings.T("All Time"));
     private readonly ComboBox usageNetworkFilter = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
     private readonly Label usageSummaryLabel = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
     private readonly SmoothGrid appUsageGrid = new() { Dock = DockStyle.Fill };
@@ -40,26 +40,26 @@ internal sealed class InsightsDialog : Form
     // Tab 3: DNS Benchmark & Switcher
     private readonly ComboBox dnsAdapterPicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 230 };
     private readonly ComboBox dnsCategoryPicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
-    private readonly RoundedButton runDnsButton = new() { Text = "Benchmark DNS", Variant = ButtonVariant.Primary };
-    private readonly RoundedButton applyDnsButton = new() { Text = "Apply Selected DNS" };
-    private readonly RoundedButton resetDnsButton = new() { Text = "Reset to DHCP", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton flushDnsButton = new() { Text = "Flush Cache", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton runDnsButton = new() { Text = Strings.T("Benchmark DNS"), Variant = ButtonVariant.Primary };
+    private readonly RoundedButton applyDnsButton = new() { Text = Strings.T("Apply Selected DNS") };
+    private readonly RoundedButton resetDnsButton = new() { Text = Strings.T("Reset to DHCP"), Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton flushDnsButton = new() { Text = Strings.T("Flush Cache"), Variant = ButtonVariant.Ghost };
     private readonly SmoothGrid dnsGrid = new() { Dock = DockStyle.Fill };
     private readonly Label dnsStatusLabel = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
     private DnsBenchmarkResult[] lastDnsResults = [];
 
     // Tab 4: ISP Benchmark & Bufferbloat
-    private readonly RoundedButton runBenchmarkButton = new() { Text = "Compare All Networks", Variant = ButtonVariant.Primary };
+    private readonly RoundedButton runBenchmarkButton = new() { Text = Strings.T("Compare All Networks"), Variant = ButtonVariant.Primary };
     private readonly Label benchmarkWinnerLabel = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
     private readonly SmoothGrid benchmarkGrid = new() { Dock = DockStyle.Fill };
 
     // Tab 5: Quality Optimizer & Hop Trace
-    private readonly RoundedButton inspectOptButton = new() { Text = "Inspect Quality", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton applyOptButton = new() { Text = "Apply Safe Tweaks", Variant = ButtonVariant.Primary };
-    private readonly RoundedButton restoreOptButton = new() { Text = "Restore Windows Defaults", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton inspectOptButton = new() { Text = Strings.T("Inspect Quality"), Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton applyOptButton = new() { Text = Strings.T("Apply Safe Tweaks"), Variant = ButtonVariant.Primary };
+    private readonly RoundedButton restoreOptButton = new() { Text = Strings.T("Restore Windows Defaults"), Variant = ButtonVariant.Ghost };
     private readonly SmoothGrid optimizerGrid = new() { Dock = DockStyle.Fill };
     private readonly TextBox traceHostInput = new() { Text = "1.1.1.1", Width = 190, BorderStyle = BorderStyle.FixedSingle };
-    private readonly RoundedButton runTraceButton = new() { Text = "Trace Hops", Variant = ButtonVariant.Primary };
+    private readonly RoundedButton runTraceButton = new() { Text = Strings.T("Trace Hops"), Variant = ButtonVariant.Primary };
     private readonly SmoothGrid traceGrid = new() { Dock = DockStyle.Fill };
     private readonly Label optimizerStatusLabel = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
 
@@ -90,7 +90,7 @@ internal sealed class InsightsDialog : Form
         this.onResetUsage = onResetUsage;
         palette = ThemePalette.For(dark);
 
-        Text = "NetSwitch Insights & Network Tools";
+        Text = Strings.T("NetSwitch Insights & Network Tools");
         dialogIcon = BrandIcons.LoadAppIcon();
         if (dialogIcon is not null) Icon = dialogIcon;
         Font = new("Segoe UI", 9.25f);
@@ -127,11 +127,11 @@ internal sealed class InsightsDialog : Form
         header.ColumnStyles.Add(new(SizeType.AutoSize));
 
         var titleStack = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new(0) };
-        titleStack.Controls.Add(new Label { Text = "Insights & Network Tools", UseMnemonic = false, AutoSize = true, Font = titleFont, ForeColor = palette.TextPrimary, Margin = new(0) });
-        titleStack.Controls.Add(new Label { Text = "Per-app usage reports, 24h uptime timeline, DNS benchmark, bufferbloat compare, and safe quality optimizer.", AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0) });
+        titleStack.Controls.Add(new Label { Text = Strings.T("Insights & Network Tools"), UseMnemonic = false, AutoSize = true, Font = titleFont, ForeColor = palette.TextPrimary, Margin = new(0) });
+        titleStack.Controls.Add(new Label { Text = Strings.T("Per-app usage reports, 24h uptime timeline, DNS benchmark, bufferbloat compare, and safe quality optimizer."), AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0) });
         header.Controls.Add(titleStack, 0, 0);
 
-        var exportHtmlBtn = new RoundedButton { Text = "Export HTML Report", Variant = ButtonVariant.Ghost };
+        var exportHtmlBtn = new RoundedButton { Text = Strings.T("Export HTML Report"), Variant = ButtonVariant.Ghost };
         exportHtmlBtn.ApplyTheme(palette);
         exportHtmlBtn.Margin = new(8, 8, 0, 0);
         exportHtmlBtn.Click += (_, _) => ExportHtmlReport();
@@ -150,7 +150,7 @@ internal sealed class InsightsDialog : Form
 
         // Footer
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new(0, 6, 0, 0), Margin = new(0) };
-        var closeBtn = new RoundedButton { Text = "Close", DialogResult = DialogResult.OK, Variant = ButtonVariant.Default };
+        var closeBtn = new RoundedButton { Text = Strings.T("Close"), DialogResult = DialogResult.OK, Variant = ButtonVariant.Default };
         closeBtn.ApplyTheme(palette);
         footer.Controls.Add(closeBtn);
         CancelButton = closeBtn;
@@ -159,7 +159,7 @@ internal sealed class InsightsDialog : Form
 
     private TabPage BuildAppUsageTab()
     {
-        var page = new TabPage("App Usage & Data") { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(0, 8, 0, 0) };
+        var page = new TabPage(Strings.T("App Usage & Data")) { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(0, 8, 0, 0) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 30)));
@@ -171,10 +171,9 @@ internal sealed class InsightsDialog : Form
         rangeBar.Margin = new(0, 2, 12, 2);
         rangeBar.SelectedIndexChanged += (_, _) => RefreshAppUsage();
 
-        usageNetworkFilter.BackColor = palette.SurfaceAlt;
-        usageNetworkFilter.ForeColor = palette.TextPrimary;
+        StyleComboBox(usageNetworkFilter);
         usageNetworkFilter.Margin = new(0, 4, 12, 2);
-        usageNetworkFilter.Items.Add(new FilterChoice(null, "All Networks"));
+        usageNetworkFilter.Items.Add(new FilterChoice(null, Strings.T("All Networks")));
         var seen = new HashSet<string>(StringComparer.Ordinal);
         if (snapshot is not null)
         {
@@ -188,12 +187,12 @@ internal sealed class InsightsDialog : Form
         usageNetworkFilter.SelectedIndex = 0;
         usageNetworkFilter.SelectedIndexChanged += (_, _) => RefreshAppUsage();
 
-        var resetBtn = new RoundedButton { Text = "Reset Usage", Variant = ButtonVariant.Ghost };
+        var resetBtn = new RoundedButton { Text = Strings.T("Reset Usage"), Variant = ButtonVariant.Ghost };
         resetBtn.ApplyTheme(palette);
         resetBtn.Margin = new(0, 2, 0, 2);
         resetBtn.Click += (_, _) =>
         {
-            if (MessageBox.Show(this, "Clear recorded historical network and app usage data?", "Reset Usage", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            if (MessageBox.Show(this, Strings.T("Clear recorded historical network and app usage data?"), Strings.T("Reset Usage"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
             {
                 onResetUsage?.Invoke();
                 RefreshAppUsage();
@@ -210,12 +209,12 @@ internal sealed class InsightsDialog : Form
         var gridCard = new CardPanel { Dock = DockStyle.Fill, Padding = new(8) };
         gridCard.ApplyTheme(palette);
         StyleGrid(appUsageGrid);
-        appUsageGrid.EmptyMessage = "No application traffic recorded for this range yet. Usage populates automatically as traffic flows.";
-        appUsageGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "App", HeaderText = "Application", FillWeight = 28, SortMode = DataGridViewColumnSortMode.NotSortable });
-        appUsageGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Down", HeaderText = "Download", FillWeight = 16, SortMode = DataGridViewColumnSortMode.NotSortable });
-        appUsageGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Up", HeaderText = "Upload", FillWeight = 16, SortMode = DataGridViewColumnSortMode.NotSortable });
-        appUsageGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Total", HeaderText = "Total", FillWeight = 16, SortMode = DataGridViewColumnSortMode.NotSortable });
-        appUsageGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Share", HeaderText = "Share", FillWeight = 24, SortMode = DataGridViewColumnSortMode.NotSortable });
+        appUsageGrid.EmptyMessage = Strings.T("No application traffic recorded for this range yet. Usage populates automatically as traffic flows.");
+        appUsageGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "App", HeaderText = Strings.T("Application"), FillWeight = 28, SortMode = DataGridViewColumnSortMode.NotSortable });
+        appUsageGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Down", HeaderText = Strings.T("Download"), FillWeight = 16, SortMode = DataGridViewColumnSortMode.NotSortable });
+        appUsageGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Up", HeaderText = Strings.T("Upload"), FillWeight = 16, SortMode = DataGridViewColumnSortMode.NotSortable });
+        appUsageGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Total", HeaderText = Strings.T("Total"), FillWeight = 16, SortMode = DataGridViewColumnSortMode.NotSortable });
+        appUsageGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Share", HeaderText = Strings.T("Share"), FillWeight = 24, SortMode = DataGridViewColumnSortMode.NotSortable });
         appUsageGrid.CellPainting += PaintUsageShareCell;
         gridCard.Controls.Add(appUsageGrid);
         layout.Controls.Add(gridCard, 0, 2);
@@ -247,7 +246,8 @@ internal sealed class InsightsDialog : Form
             ? usageStore.AdapterSummary(range, now).Sum(a => a.TotalBytes)
             : usageStore.TotalBytes(selectedFilter, range, now);
         var displayedTotal = Math.Max(netTotal, totalRx + totalTx);
-        usageSummaryLabel.Text = $"Total: {TrafficFormat.Volume(displayedTotal)}  •  ↓ {TrafficFormat.Volume(totalRx)}  ↑ {TrafficFormat.Volume(totalTx)}  •  Top App: {topApp}";
+        usageSummaryLabel.Text = Strings.F("Total: {0}  •  ↓ {1}  ↑ {2}  •  Top App: {3}",
+            TrafficFormat.Volume(displayedTotal), TrafficFormat.Volume(totalRx), TrafficFormat.Volume(totalTx), topApp);
     }
 
     private void PaintUsageShareCell(object? sender, DataGridViewCellPaintingEventArgs e)
@@ -275,7 +275,7 @@ internal sealed class InsightsDialog : Form
 
     private TabPage BuildUptimeTab()
     {
-        var page = new TabPage("Uptime & Health") { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(0, 8, 0, 0) };
+        var page = new TabPage(Strings.T("Uptime & Health")) { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(0, 8, 0, 0) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Percent, 100));
@@ -303,17 +303,18 @@ internal sealed class InsightsDialog : Form
     private void PopulateUptime()
     {
         proxyStatusLabel.Text = proxyHealth is { } ph
-            ? $"System / Proxy Egress: {(ph.Reachable ? "Healthy" : "Unreachable")} — {ph.Detail}"
-            : "System / Proxy Egress: Waiting for next check…";
+            ? Strings.F("System / Proxy Egress: {0} — {1}", Strings.T(ph.Reachable ? "Healthy" : "Unreachable"), ph.Detail)
+            : Strings.T("System / Proxy Egress: Waiting for next check…");
         proxyStatusLabel.ForeColor = proxyHealth is { Reachable: true } ? palette.Success :
             proxyHealth is { Reachable: false } ? palette.Danger : palette.TextSecondary;
 
+        foreach (var old in uptimeStack.Controls.Cast<Control>().ToArray()) old.Dispose();
         uptimeStack.Controls.Clear();
         var networks = snapshot?.Networks ?? [];
         var now = DateTimeOffset.UtcNow;
         if (networks.Length == 0)
         {
-            uptimeStack.Controls.Add(new Label { Text = "No physical adapters detected yet.", AutoSize = true, ForeColor = palette.TextMuted, Margin = new(6) });
+            uptimeStack.Controls.Add(new Label { Text = Strings.T("No physical adapters detected yet."), AutoSize = true, ForeColor = palette.TextMuted, Margin = new(6) });
             return;
         }
 
@@ -321,9 +322,9 @@ internal sealed class InsightsDialog : Form
         {
             var summary = uptimeTracker.Summarize(item.Adapter.Id, now);
             var gwText = gatewayResults.TryGetValue(item.Adapter.Id, out var gw)
-                ? (gw.Reachable ? $"Router OK ({gw.RttMs:0} ms)" : gw.GatewayIp is null ? "No Gateway" : $"Router Unreachable ({gw.GatewayIp})")
-                : "Router —";
-            var portalText = portalResults.TryGetValue(item.Adapter.Id, out var cp) && cp.Detected ? "  •  Captive Portal Detected!" : "";
+                ? (gw.Reachable ? Strings.F("Router OK ({0} ms)", $"{gw.RttMs:0}") : gw.GatewayIp is null ? Strings.T("No Gateway") : Strings.F("Router Unreachable ({0})", gw.GatewayIp))
+                : Strings.T("Router —");
+            var portalText = portalResults.TryGetValue(item.Adapter.Id, out var cp) && cp.Detected ? Strings.T("  •  Captive Portal Detected!") : "";
             var todayVol = TrafficFormat.Volume(usageStore.TotalBytes(item.Adapter.Id, UsageRange.Today, now));
             var monthVol = TrafficFormat.Volume(usageStore.TotalBytes(item.Adapter.Id, UsageRange.Days30, now));
 
@@ -333,16 +334,16 @@ internal sealed class InsightsDialog : Form
             var top = new TableLayoutPanel { Dock = DockStyle.Top, Height = ThemePalette.Scale(this, 24), ColumnCount = 2, BackColor = palette.Surface };
             top.ColumnStyles.Add(new(SizeType.Percent, 100));
             top.ColumnStyles.Add(new(SizeType.AutoSize));
-            top.Controls.Add(new Label { Text = $"{displayName(item.Adapter)}  ({item.Adapter.Kind})", Dock = DockStyle.Fill, Font = boldFont, ForeColor = palette.TextPrimary, BackColor = palette.Surface }, 0, 0);
+            top.Controls.Add(new Label { Text = $"{displayName(item.Adapter)}  ({Strings.T(item.Adapter.Kind)})", Dock = DockStyle.Fill, Font = boldFont, ForeColor = palette.TextPrimary, BackColor = palette.Surface }, 0, 0);
             top.Controls.Add(new Label
             {
-                Text = summary.TotalSamples > 0 ? $"24h Uptime: {summary.UptimePercent:0.#}%  •  Outages: {summary.OutageCount}" : "Collecting 24h uptime…",
+                Text = summary.TotalSamples > 0 ? Strings.F("24h Uptime: {0}%  •  Outages: {1}", $"{summary.UptimePercent:0.#}", summary.OutageCount) : Strings.T("Collecting 24h uptime…"),
                 AutoSize = true, Font = boldFont, ForeColor = summary.UptimePercent >= 98 ? palette.Success : summary.TotalSamples == 0 ? palette.TextMuted : palette.Warning, BackColor = palette.Surface
             }, 1, 0);
 
             var sub = new Label
             {
-                Text = $"{gwText}{portalText}  •  Today: {todayVol}  •  30d: {monthVol}",
+                Text = Strings.F("{0}{1}  •  Today: {2}  •  30d: {3}", gwText, portalText, todayVol, monthVol),
                 Dock = DockStyle.Top, Height = ThemePalette.Scale(this, 20), Font = descFont, ForeColor = palette.TextSecondary, BackColor = palette.Surface
             };
             var bar = new UptimeTimelineBar { Dock = DockStyle.Bottom, Height = ThemePalette.Scale(this, 22) };
@@ -358,15 +359,14 @@ internal sealed class InsightsDialog : Form
 
     private TabPage BuildDnsTab()
     {
-        var page = new TabPage("DNS Benchmark") { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(0, 8, 0, 0) };
+        var page = new TabPage(Strings.T("DNS Benchmark")) { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(0, 8, 0, 0) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Percent, 100));
         layout.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 28)));
 
         var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Margin = new(0, 0, 0, 8) };
-        dnsAdapterPicker.BackColor = palette.SurfaceAlt;
-        dnsAdapterPicker.ForeColor = palette.TextPrimary;
+        StyleComboBox(dnsAdapterPicker);
         dnsAdapterPicker.Margin = new(0, 4, 8, 2);
         if (snapshot is not null)
         {
@@ -375,10 +375,14 @@ internal sealed class InsightsDialog : Form
             if (dnsAdapterPicker.Items.Count > 0) dnsAdapterPicker.SelectedIndex = 0;
         }
 
-        dnsCategoryPicker.BackColor = palette.SurfaceAlt;
-        dnsCategoryPicker.ForeColor = palette.TextPrimary;
+        StyleComboBox(dnsCategoryPicker);
         dnsCategoryPicker.Margin = new(0, 4, 8, 2);
-        dnsCategoryPicker.Items.AddRange(["All Categories", "General", "Ad-Blocking", "Gaming / Bypass"]);
+        dnsCategoryPicker.Items.AddRange([
+            new CategoryChoice("All Categories", Strings.T("All Categories")),
+            new CategoryChoice("General", Strings.T("General")),
+            new CategoryChoice("Ad-Blocking", Strings.T("Ad-Blocking")),
+            new CategoryChoice("Gaming / Bypass", Strings.T("Gaming / Bypass"))
+        ]);
         dnsCategoryPicker.SelectedIndex = 0;
 
         foreach (var btn in new[] { runDnsButton, applyDnsButton, resetDnsButton, flushDnsButton })
@@ -389,23 +393,23 @@ internal sealed class InsightsDialog : Form
         runDnsButton.Click += async (_, _) => await RunDnsBenchmarkAsync();
         applyDnsButton.Click += (_, _) => ApplySelectedDns();
         resetDnsButton.Click += (_, _) => ResetSelectedDns();
-        flushDnsButton.Click += (_, _) => { NetworkTools.FlushDns(); dnsStatusLabel.Text = "Windows DNS resolver cache flushed."; };
+        flushDnsButton.Click += (_, _) => { NetworkTools.FlushDns(); dnsStatusLabel.Text = Strings.T("Windows DNS resolver cache flushed."); };
         bar.Controls.AddRange([dnsAdapterPicker, dnsCategoryPicker, runDnsButton, applyDnsButton, resetDnsButton, flushDnsButton]);
         layout.Controls.Add(bar, 0, 0);
 
         var card = new CardPanel { Dock = DockStyle.Fill, Padding = new(8) };
         card.ApplyTheme(palette);
         StyleGrid(dnsGrid);
-        dnsGrid.EmptyMessage = "Select a network adapter and click 'Benchmark DNS' to test real DNS latency directly on that link.";
-        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Provider", HeaderText = "DNS Provider", FillWeight = 22, SortMode = DataGridViewColumnSortMode.NotSortable });
-        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Category", HeaderText = "Category", FillWeight = 18, SortMode = DataGridViewColumnSortMode.NotSortable });
-        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Primary", HeaderText = "Primary IP", FillWeight = 18, SortMode = DataGridViewColumnSortMode.NotSortable });
-        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Secondary", HeaderText = "Secondary IP", FillWeight = 18, SortMode = DataGridViewColumnSortMode.NotSortable });
-        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "AvgMs", HeaderText = "Avg Latency", FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
-        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Status", HeaderText = "Status", FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
+        dnsGrid.EmptyMessage = Strings.T("Select a network adapter and click 'Benchmark DNS' to test real DNS latency directly on that link.");
+        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Provider", HeaderText = Strings.T("DNS Provider"), FillWeight = 22, SortMode = DataGridViewColumnSortMode.NotSortable });
+        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Category", HeaderText = Strings.T("Category"), FillWeight = 18, SortMode = DataGridViewColumnSortMode.NotSortable });
+        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Primary", HeaderText = Strings.T("Primary IP"), FillWeight = 18, SortMode = DataGridViewColumnSortMode.NotSortable });
+        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Secondary", HeaderText = Strings.T("Secondary IP"), FillWeight = 18, SortMode = DataGridViewColumnSortMode.NotSortable });
+        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "AvgMs", HeaderText = Strings.T("Avg Latency"), FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
+        dnsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Status", HeaderText = Strings.T("Status"), FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
         foreach (var p in DnsCatalog.Presets)
         {
-            var idx = dnsGrid.Rows.Add(p.Name, p.Category, p.PrimaryV4, p.SecondaryV4, "—", "Ready");
+            var idx = dnsGrid.Rows.Add(p.Name, Strings.T(p.Category), p.PrimaryV4, p.SecondaryV4, "—", Strings.T("Ready"));
             dnsGrid.Rows[idx].Tag = p;
             dnsGrid.Rows[idx].Height = ThemePalette.Scale(this, 34);
         }
@@ -414,7 +418,7 @@ internal sealed class InsightsDialog : Form
 
         dnsStatusLabel.Font = descFont;
         dnsStatusLabel.ForeColor = palette.TextSecondary;
-        dnsStatusLabel.Text = "Tests are bound directly to the selected physical adapter (works alongside proxies/VPNs).";
+        dnsStatusLabel.Text = Strings.T("Tests are bound directly to the selected physical adapter (works alongside proxies/VPNs).");
         layout.Controls.Add(dnsStatusLabel, 0, 2);
 
         page.Controls.Add(layout);
@@ -423,12 +427,12 @@ internal sealed class InsightsDialog : Form
 
     private async Task RunDnsBenchmarkAsync()
     {
-        if (dnsAdapterPicker.SelectedItem is not AdapterItem item) { dnsStatusLabel.Text = "No eligible adapter available."; return; }
+        if (dnsAdapterPicker.SelectedItem is not AdapterItem item) { dnsStatusLabel.Text = Strings.T("No eligible adapter available."); return; }
         runDnsButton.Enabled = false;
-        dnsStatusLabel.Text = $"Benchmarking DNS servers directly on {item.Label}…";
+        dnsStatusLabel.Text = Strings.F("Benchmarking DNS servers directly on {0}…", item.Label);
         try
         {
-            var cat = dnsCategoryPicker.SelectedItem?.ToString() ?? "All Categories";
+            var cat = (dnsCategoryPicker.SelectedItem as CategoryChoice)?.Key ?? "All Categories";
             var list = cat == "All Categories"
                 ? DnsCatalog.Presets
                 : DnsCatalog.Presets.Where(p => p.Category == cat).ToArray();
@@ -437,16 +441,16 @@ internal sealed class InsightsDialog : Form
             foreach (var r in lastDnsResults)
             {
                 var idx = dnsGrid.Rows.Add(
-                    r.Preset.Name, r.Preset.Category, r.Preset.PrimaryV4, r.Preset.SecondaryV4,
+                    r.Preset.Name, Strings.T(r.Preset.Category), r.Preset.PrimaryV4, r.Preset.SecondaryV4,
                     r.AvgMs.HasValue ? $"{r.AvgMs.Value:0.#} ms" : "—",
-                    r.Reachable ? $"OK ({r.SuccessCount}/{r.TotalCount})" : "Timeout");
+                    r.Reachable ? $"{Strings.T("OK")} ({r.SuccessCount}/{r.TotalCount})" : Strings.T("Timeout"));
                 dnsGrid.Rows[idx].Tag = r.Preset;
                 dnsGrid.Rows[idx].Height = ThemePalette.Scale(this, 34);
             }
             var best = lastDnsResults.FirstOrDefault(r => r.Reachable);
             dnsStatusLabel.Text = best is not null
-                ? $"Fastest DNS on {item.Label}: {best.Preset.Name} ({best.AvgMs:0.#} ms) — select any row and click Apply Selected DNS."
-                : $"No DNS servers responded on {item.Label}.";
+                ? Strings.F("Fastest DNS on {0}: {1} ({2} ms) — select any row and click Apply Selected DNS.", item.Label, best.Preset.Name, $"{best.AvgMs:0.#}")
+                : Strings.F("No DNS servers responded on {0}.", item.Label);
         }
         catch (Exception ex) { dnsStatusLabel.Text = $"DNS benchmark error: {ex.Message}"; }
         finally { runDnsButton.Enabled = true; }
@@ -457,7 +461,7 @@ internal sealed class InsightsDialog : Form
         if (dnsAdapterPicker.SelectedItem is not AdapterItem item) return;
         if (dnsGrid.SelectedRows.Count == 0 || dnsGrid.SelectedRows[0].Tag is not DnsPreset preset)
         {
-            dnsStatusLabel.Text = "Select a DNS provider row first.";
+            dnsStatusLabel.Text = Strings.T("Select a DNS provider row first.");
             return;
         }
         var (_, msg) = NetworkTools.ApplyAdapterDns(item.Adapter, preset);
@@ -473,7 +477,7 @@ internal sealed class InsightsDialog : Form
 
     private TabPage BuildBenchmarkTab()
     {
-        var page = new TabPage("ISP & Bufferbloat") { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(0, 8, 0, 0) };
+        var page = new TabPage(Strings.T("ISP & Bufferbloat")) { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(0, 8, 0, 0) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Percent, 100));
@@ -488,20 +492,20 @@ internal sealed class InsightsDialog : Form
         var card = new CardPanel { Dock = DockStyle.Fill, Padding = new(8) };
         card.ApplyTheme(palette);
         StyleGrid(benchmarkGrid);
-        benchmarkGrid.EmptyMessage = "Click 'Compare All Networks' to test idle vs loaded latency (Bufferbloat A+..F), speed, DNS, and your custom watchlist side-by-side.";
-        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Net", HeaderText = "Connection", FillWeight = 20, SortMode = DataGridViewColumnSortMode.NotSortable });
-        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Idle", HeaderText = "Idle RTT", FillWeight = 11, SortMode = DataGridViewColumnSortMode.NotSortable });
-        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Loaded", HeaderText = "Loaded RTT", FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
-        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Grade", HeaderText = "Bufferbloat", FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
-        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Speed", HeaderText = "Speed", FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
+        benchmarkGrid.EmptyMessage = Strings.T("Click 'Compare All Networks' to test idle vs loaded latency (Bufferbloat A+..F), speed, DNS, and your custom watchlist side-by-side.");
+        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Net", HeaderText = Strings.T("Connection"), FillWeight = 20, SortMode = DataGridViewColumnSortMode.NotSortable });
+        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Idle", HeaderText = Strings.T("Idle RTT"), FillWeight = 11, SortMode = DataGridViewColumnSortMode.NotSortable });
+        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Loaded", HeaderText = Strings.T("Loaded RTT"), FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
+        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Grade", HeaderText = Strings.T("Bufferbloat"), FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
+        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Speed", HeaderText = Strings.T("Speed"), FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
         benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Dns", HeaderText = "DNS", FillWeight = 10, SortMode = DataGridViewColumnSortMode.NotSortable });
-        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Watch", HeaderText = "Watchlist", FillWeight = 23, SortMode = DataGridViewColumnSortMode.NotSortable });
+        benchmarkGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Watch", HeaderText = Strings.T("Watchlist"), FillWeight = 23, SortMode = DataGridViewColumnSortMode.NotSortable });
         card.Controls.Add(benchmarkGrid);
         layout.Controls.Add(card, 0, 1);
 
         benchmarkWinnerLabel.Font = boldFont;
         benchmarkWinnerLabel.ForeColor = palette.Success;
-        benchmarkWinnerLabel.Text = "Ready to benchmark all eligible connections.";
+        benchmarkWinnerLabel.Text = Strings.T("Ready to benchmark all eligible connections.");
         layout.Controls.Add(benchmarkWinnerLabel, 0, 2);
 
         page.Controls.Add(layout);
@@ -513,7 +517,7 @@ internal sealed class InsightsDialog : Form
         if (snapshot is null) return;
         runBenchmarkButton.Enabled = false;
         benchmarkWinnerLabel.ForeColor = palette.TextSecondary;
-        benchmarkWinnerLabel.Text = "Running side-by-side Bufferbloat, Speed, DNS, and Watchlist tests…";
+        benchmarkWinnerLabel.Text = Strings.T("Running side-by-side Bufferbloat, Speed, DNS, and Watchlist tests…");
         try
         {
             var adapters = snapshot.Networks.Select(n => n.Adapter).ToArray();
@@ -534,7 +538,8 @@ internal sealed class InsightsDialog : Form
             var bestGame = rows.Where(r => r.IdleMs.HasValue).OrderBy(r => r.LoadedMs ?? double.MaxValue).FirstOrDefault();
             var bestDl = rows.Where(r => r.SpeedMbps.HasValue).OrderByDescending(r => r.SpeedMbps).FirstOrDefault();
             benchmarkWinnerLabel.ForeColor = palette.Success;
-            benchmarkWinnerLabel.Text = $"Best for Gaming/Calls: {bestGame?.Name ?? "—"} ({bestGame?.BufferbloatGrade ?? "—"})  •  Best for Downloads: {bestDl?.Name ?? "—"}";
+            benchmarkWinnerLabel.Text = Strings.F("Best for Gaming/Calls: {0} ({1})  •  Best for Downloads: {2}",
+                bestGame?.Name ?? "—", bestGame?.BufferbloatGrade ?? "—", bestDl?.Name ?? "—");
         }
         catch (Exception ex) { benchmarkWinnerLabel.Text = $"Benchmark failed: {ex.Message}"; }
         finally { runBenchmarkButton.Enabled = true; }
@@ -542,7 +547,7 @@ internal sealed class InsightsDialog : Form
 
     private TabPage BuildOptimizerTab()
     {
-        var page = new TabPage("Optimizer & Hops") { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(0, 8, 0, 0) };
+        var page = new TabPage(Strings.T("Optimizer & Hops")) { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(0, 8, 0, 0) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
         layout.RowStyles.Add(new(SizeType.AutoSize));
         layout.RowStyles.Add(new(SizeType.Percent, 48));
@@ -575,15 +580,15 @@ internal sealed class InsightsDialog : Form
         var optCard = new CardPanel { Dock = DockStyle.Fill, Padding = new(8), Margin = new(0, 0, 0, 8) };
         optCard.ApplyTheme(palette);
         StyleGrid(optimizerGrid);
-        optimizerGrid.EmptyMessage = "Click 'Inspect Quality' to audit TCP Auto-Tuning, Path MTU, DNS speed, and DNS cache with safe one-click rollback.";
-        optimizerGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Item", HeaderText = "Network Check", FillWeight = 24, SortMode = DataGridViewColumnSortMode.NotSortable });
-        optimizerGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "State", HeaderText = "Current State", FillWeight = 24, SortMode = DataGridViewColumnSortMode.NotSortable });
-        optimizerGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Rec", HeaderText = "Recommendation", FillWeight = 52, SortMode = DataGridViewColumnSortMode.NotSortable });
+        optimizerGrid.EmptyMessage = Strings.T("Click 'Inspect Quality' to audit TCP Auto-Tuning, Path MTU, DNS speed, and DNS cache with safe one-click rollback.");
+        optimizerGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Item", HeaderText = Strings.T("Network Check"), FillWeight = 24, SortMode = DataGridViewColumnSortMode.NotSortable });
+        optimizerGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "State", HeaderText = Strings.T("Current State"), FillWeight = 24, SortMode = DataGridViewColumnSortMode.NotSortable });
+        optimizerGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Rec", HeaderText = Strings.T("Recommendation"), FillWeight = 52, SortMode = DataGridViewColumnSortMode.NotSortable });
         optCard.Controls.Add(optimizerGrid);
         layout.Controls.Add(optCard, 0, 1);
 
         var traceBar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = new(0, 2, 0, 6) };
-        traceBar.Controls.Add(new Label { Text = "Visual Hop Inspector Target:", AutoSize = true, Font = sectionFont, ForeColor = palette.TextPrimary, Margin = new(0, 7, 8, 0) });
+        traceBar.Controls.Add(new Label { Text = Strings.T("Visual Hop Inspector Target:"), AutoSize = true, Font = sectionFont, ForeColor = palette.TextPrimary, Margin = new(0, 7, 8, 0) });
         traceHostInput.BackColor = palette.SurfaceAlt;
         traceHostInput.ForeColor = palette.TextPrimary;
         traceHostInput.Margin = new(0, 5, 8, 0);
@@ -595,17 +600,17 @@ internal sealed class InsightsDialog : Form
         var traceCard = new CardPanel { Dock = DockStyle.Fill, Padding = new(8) };
         traceCard.ApplyTheme(palette);
         StyleGrid(traceGrid);
-        traceGrid.EmptyMessage = "Enter a host or IP (e.g. 1.1.1.1 or 8.8.8.8) and click 'Trace Hops' to pinpoint where latency occurs.";
-        traceGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Hop", HeaderText = "Hop", FillWeight = 10, SortMode = DataGridViewColumnSortMode.NotSortable });
-        traceGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Role", HeaderText = "Layer", FillWeight = 26, SortMode = DataGridViewColumnSortMode.NotSortable });
-        traceGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Addr", HeaderText = "Address", FillWeight = 34, SortMode = DataGridViewColumnSortMode.NotSortable });
-        traceGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Rtt", HeaderText = "Latency", FillWeight = 30, SortMode = DataGridViewColumnSortMode.NotSortable });
+        traceGrid.EmptyMessage = Strings.T("Enter a host or IP (e.g. 1.1.1.1 or 8.8.8.8) and click 'Trace Hops' to pinpoint where latency occurs.");
+        traceGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Hop", HeaderText = Strings.T("Hop"), FillWeight = 10, SortMode = DataGridViewColumnSortMode.NotSortable });
+        traceGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Role", HeaderText = Strings.T("Layer"), FillWeight = 26, SortMode = DataGridViewColumnSortMode.NotSortable });
+        traceGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Addr", HeaderText = Strings.T("Address"), FillWeight = 34, SortMode = DataGridViewColumnSortMode.NotSortable });
+        traceGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Rtt", HeaderText = Strings.T("Latency"), FillWeight = 30, SortMode = DataGridViewColumnSortMode.NotSortable });
         traceCard.Controls.Add(traceGrid);
         layout.Controls.Add(traceCard, 0, 3);
 
         optimizerStatusLabel.Font = descFont;
         optimizerStatusLabel.ForeColor = palette.TextSecondary;
-        optimizerStatusLabel.Text = "All network tweaks are journaled and reversible with 'Restore Windows Defaults'.";
+        optimizerStatusLabel.Text = Strings.T("All network tweaks are journaled and reversible with 'Restore Windows Defaults'.");
         layout.Controls.Add(optimizerStatusLabel, 0, 4);
 
         page.Controls.Add(layout);
@@ -615,7 +620,7 @@ internal sealed class InsightsDialog : Form
     private async Task RunOptimizerInspectAsync()
     {
         inspectOptButton.Enabled = false;
-        optimizerStatusLabel.Text = "Inspecting Windows TCP Auto-Tuning, Path MTU, and DNS…";
+        optimizerStatusLabel.Text = Strings.T("Inspecting Windows TCP Auto-Tuning, Path MTU, and DNS…");
         try
         {
             var active = snapshot?.Networks.FirstOrDefault(n => n.Adapter.Id == snapshot.Active)?.Adapter;
@@ -626,7 +631,7 @@ internal sealed class InsightsDialog : Form
                 var idx = optimizerGrid.Rows.Add(it.Title, it.CurrentState, it.Recommendation);
                 optimizerGrid.Rows[idx].Height = ThemePalette.Scale(this, 34);
             }
-            optimizerStatusLabel.Text = $"Inspection complete ({items.Length} checks).";
+            optimizerStatusLabel.Text = Strings.F("Inspection complete ({0} checks).", items.Length);
         }
         catch (Exception ex) { optimizerStatusLabel.Text = $"Inspection error: {ex.Message}"; }
         finally { inspectOptButton.Enabled = true; }
@@ -637,7 +642,7 @@ internal sealed class InsightsDialog : Form
         var target = traceHostInput.Text.Trim();
         if (string.IsNullOrWhiteSpace(target)) return;
         runTraceButton.Enabled = false;
-        optimizerStatusLabel.Text = $"Tracing hops to {target}…";
+        optimizerStatusLabel.Text = Strings.F("Tracing hops to {0}…", target);
         try
         {
             var hops = await Task.Run(() => NetworkTools.TraceHopsAsync(target, 12, 850, CancellationToken.None));
@@ -647,7 +652,7 @@ internal sealed class InsightsDialog : Form
                 var idx = traceGrid.Rows.Add(h.Hop, h.Role, h.Address, h.RttMs.HasValue ? $"{h.RttMs.Value:0} ms" : "*");
                 traceGrid.Rows[idx].Height = ThemePalette.Scale(this, 30);
             }
-            optimizerStatusLabel.Text = hops.Length > 0 ? $"Traced {hops.Length} hops to {target}." : $"Could not resolve or reach {target}.";
+            optimizerStatusLabel.Text = hops.Length > 0 ? Strings.F("Traced {0} hops to {1}.", hops.Length, target) : Strings.F("Could not resolve or reach {0}.", target);
         }
         catch (Exception ex) { optimizerStatusLabel.Text = $"Hop trace failed: {ex.Message}"; }
         finally { runTraceButton.Enabled = true; }
@@ -657,7 +662,7 @@ internal sealed class InsightsDialog : Form
     {
         using var dialog = new SaveFileDialog
         {
-            Title = "Export NetSwitch Network Quality Report",
+            Title = Strings.T("Export NetSwitch Network Quality Report"),
             Filter = "HTML Report (*.html)|*.html",
             FileName = $"NetSwitch-Report-{DateTime.Now:yyyyMMdd-HHmm}.html"
         };
@@ -725,6 +730,25 @@ internal sealed class InsightsDialog : Form
         base.Dispose(disposing);
     }
 
+    private void StyleComboBox(ComboBox box)
+    {
+        box.BackColor = palette.SurfaceAlt;
+        box.ForeColor = palette.TextPrimary;
+        box.DrawMode = DrawMode.OwnerDrawFixed;
+        box.ItemHeight = ThemePalette.Scale(this, 22);
+        box.DrawItem += (_, args) =>
+        {
+            if (args.Index < 0) return;
+            var sel = (args.State & DrawItemState.Selected) != 0 && (args.State & DrawItemState.ComboBoxEdit) == 0;
+            using var bg = new SolidBrush(sel ? palette.AccentSoft : palette.SurfaceAlt);
+            args.Graphics.FillRectangle(bg, args.Bounds);
+            TextRenderer.DrawText(args.Graphics, box.Items[args.Index]?.ToString() ?? "", box.Font,
+                new Rectangle(args.Bounds.X + 6, args.Bounds.Y, args.Bounds.Width - 10, args.Bounds.Height),
+                palette.TextPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        };
+    }
+
     private sealed record FilterChoice(string? Id, string Label) { public override string ToString() => Label; }
     private sealed record AdapterItem(Adapter Adapter, string Label) { public override string ToString() => Label; }
+    private sealed record CategoryChoice(string Key, string Label) { public override string ToString() => Label; }
 }

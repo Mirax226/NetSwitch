@@ -19,8 +19,10 @@ internal sealed class DownloadManagerDialog : Form
     private readonly MultiWanDownloadManager manager;
     private readonly Func<IReadOnlyList<Adapter>> getAdapters;
     private readonly Func<Adapter, string> displayName;
-    private readonly Settings settings;
-    private readonly ThemePalette palette;
+    private Settings settings;
+    private ThemePalette palette;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Action<bool>? OnSlowModeChanged { get; set; }
     private readonly Dictionary<string, Color> adapterColors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> adapterLabels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RoundedButton> chipButtons = new(StringComparer.Ordinal);
@@ -36,22 +38,32 @@ internal sealed class DownloadManagerDialog : Form
     private readonly Font gridHeaderFont = new("Segoe UI Semibold", 8.75f);
 
     private readonly StatusPill totalSpeedPill = new();
-    private readonly RoundedButton slowModeButton = new() { Text = "Slow Mode", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton newDownloadButton = new() { Text = "+ New Download", Variant = ButtonVariant.Primary };
+    private readonly RoundedButton slowModeButton = new() { Text = Strings.T("Slow Mode"), Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton newDownloadButton = new() { Text = Strings.T("+ New Download"), Variant = ButtonVariant.Primary };
 
     private readonly FlowLayoutPanel networkChipsFlow = new() { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new(0) };
-    private readonly SegmentedBar filterBar = new("All", "Active", "Paused", "Done");
+    private readonly SegmentedBar filterBar = new(Strings.T("All"), Strings.T("Active"), Strings.T("Paused"), Strings.T("Done"));
     private readonly ComboBox categoryCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, DrawMode = DrawMode.OwnerDrawFixed, Width = 104 };
     private readonly TextBox searchBox = new() { BorderStyle = BorderStyle.None, Dock = DockStyle.Fill };
 
     private readonly SmoothGrid grid = new() { Dock = DockStyle.Fill };
     private readonly ContextMenuStrip itemMenu = new();
 
-    private readonly RoundedButton pauseResumeButton = new() { Text = "Pause / Resume" };
-    private readonly RoundedButton openFolderButton = new() { Text = "Open Folder", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton replaceUrlButton = new() { Text = "Replace URL", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton removeButton = new() { Text = "Remove", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton pauseResumeButton = new() { Text = Strings.T("Pause / Resume") };
+    private readonly RoundedButton openFolderButton = new() { Text = Strings.T("Open Folder"), Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton replaceUrlButton = new() { Text = Strings.T("Replace URL"), Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton removeButton = new() { Text = Strings.T("Remove"), Variant = ButtonVariant.Ghost };
     private readonly Label statusLabel = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, AutoEllipsis = true };
+    private Label titleLabel = null!;
+    private Label bondHeaderLabel = null!;
+    private CardPanel bondCard = null!;
+    private CardPanel searchWrap = null!;
+    private CardPanel gridCard = null!;
+    private RoundedButton clearBtn = null!;
+    private RoundedButton resumeAllBtn = null!;
+    private RoundedButton pauseAllBtn = null!;
+    private RoundedButton batchBtn = null!;
+    private RoundedButton pasteBtn = null!;
 
     internal DownloadManagerDialog(
         MultiWanDownloadManager manager,
@@ -66,7 +78,7 @@ internal sealed class DownloadManagerDialog : Form
         this.settings = settings;
         palette = ThemePalette.For(dark);
 
-        Text = "NetSwitch Multi-WAN Download Manager";
+        Text = Strings.T("NetSwitch Multi-WAN Download Manager");
         dialogIcon = BrandIcons.LoadAppIcon();
         if (dialogIcon is not null) Icon = dialogIcon;
         Font = new("Segoe UI", 9.25f);
@@ -113,7 +125,7 @@ internal sealed class DownloadManagerDialog : Form
             idx++;
         }
         adapterColors[MultiWanDownloadManager.SystemAdapterId] = AdapterPalette[4];
-        adapterLabels[MultiWanDownloadManager.SystemAdapterId] = "System / Proxy";
+        adapterLabels[MultiWanDownloadManager.SystemAdapterId] = Strings.T("System / Proxy");
     }
 
     private void Build()
@@ -132,7 +144,8 @@ internal sealed class DownloadManagerDialog : Form
         header.ColumnStyles.Add(new(SizeType.AutoSize));
 
         var leftHead = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false, Margin = new(0) };
-        leftHead.Controls.Add(new Label { Text = "Download Manager", UseMnemonic = false, AutoSize = true, Font = titleFont, ForeColor = palette.TextPrimary, Margin = new(0, 0, 10, 0) });
+        titleLabel = new Label { Text = Strings.T("Download Manager"), UseMnemonic = false, AutoSize = true, Font = titleFont, ForeColor = palette.TextPrimary, Margin = new(0, 0, 10, 0) };
+        leftHead.Controls.Add(titleLabel);
         totalSpeedPill.Margin = new(0, 4, 0, 0);
         leftHead.Controls.Add(totalSpeedPill);
         header.Controls.Add(leftHead, 0, 0);
@@ -145,7 +158,9 @@ internal sealed class DownloadManagerDialog : Form
         slowModeButton.Margin = new(6, 2, 0, 0);
         slowModeButton.Click += (_, _) =>
         {
-            manager.SetSlowMode(!manager.SlowMode);
+            var next = !manager.SlowMode;
+            manager.SetSlowMode(next);
+            OnSlowModeChanged?.Invoke(next);
             RefreshHeaderStats();
         };
         rightHead.Controls.AddRange([newDownloadButton, slowModeButton]);
@@ -153,14 +168,15 @@ internal sealed class DownloadManagerDialog : Form
         root.Controls.Add(header, 0, 0);
 
         // Row 1: Plexo Multi-WAN Bonding Strip Card
-        var bondCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 10) };
+        bondCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 10) };
         bondCard.ApplyTheme(palette);
         var bondLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2, BackColor = palette.Surface, Margin = new(0) };
-        bondLayout.Controls.Add(new Label
+        bondHeaderLabel = new Label
         {
-            Text = "MULTI-WAN BONDING (PLEXO ENGINE) — CLICK ANY CONNECTION TO INCLUDE OR EXCLUDE FROM DOWNLOADS",
+            Text = Strings.T("MULTI-WAN BONDING (PLEXO ENGINE) — CLICK ANY CONNECTION TO INCLUDE OR EXCLUDE FROM DOWNLOADS"),
             UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 6)
-        });
+        };
+        bondLayout.Controls.Add(bondHeaderLabel);
         networkChipsFlow.BackColor = palette.Surface;
         bondLayout.Controls.Add(networkChipsFlow);
         bondCard.Controls.Add(bondLayout);
@@ -186,7 +202,7 @@ internal sealed class DownloadManagerDialog : Form
             var sel = (e.State & DrawItemState.Selected) != 0;
             using var bg = new SolidBrush(sel ? palette.SelectionBack : palette.Surface);
             e.Graphics.FillRectangle(bg, e.Bounds);
-            var txt = categoryCombo.Items[e.Index]?.ToString() ?? "";
+            var txt = Strings.T(categoryCombo.Items[e.Index]?.ToString() ?? "");
             TextRenderer.DrawText(e.Graphics, txt, Font, Rectangle.Inflate(e.Bounds, -4, 0), palette.TextPrimary,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         };
@@ -194,7 +210,7 @@ internal sealed class DownloadManagerDialog : Form
         categoryCombo.SelectedIndex = 0;
         categoryCombo.SelectedIndexChanged += (_, _) => RefreshGrid();
 
-        var searchWrap = new CardPanel
+        searchWrap = new CardPanel
         {
             Width = ThemePalette.Scale(this, 138),
             Height = ThemePalette.Scale(this, 30),
@@ -212,11 +228,11 @@ internal sealed class DownloadManagerDialog : Form
         toolRow.Controls.Add(filters, 0, 0);
 
         var bulkBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = new(0) };
-        var clearBtn = new RoundedButton { Text = "Clear Done", Variant = ButtonVariant.Ghost };
-        var resumeAllBtn = new RoundedButton { Text = "Resume All", Variant = ButtonVariant.Ghost };
-        var pauseAllBtn = new RoundedButton { Text = "Pause All", Variant = ButtonVariant.Ghost };
-        var batchBtn = new RoundedButton { Text = "Batch Add", Variant = ButtonVariant.Ghost };
-        var pasteBtn = new RoundedButton { Text = "Paste URL", Variant = ButtonVariant.Ghost };
+        clearBtn = new RoundedButton { Text = Strings.T("Clear Done"), Variant = ButtonVariant.Ghost };
+        resumeAllBtn = new RoundedButton { Text = Strings.T("Resume All"), Variant = ButtonVariant.Ghost };
+        pauseAllBtn = new RoundedButton { Text = Strings.T("Pause All"), Variant = ButtonVariant.Ghost };
+        batchBtn = new RoundedButton { Text = Strings.T("Batch Add"), Variant = ButtonVariant.Ghost };
+        pasteBtn = new RoundedButton { Text = Strings.T("Paste URL"), Variant = ButtonVariant.Ghost };
         clearBtn.Click += (_, _) => manager.ClearCompleted();
         resumeAllBtn.Click += (_, _) => manager.ResumeAll();
         pauseAllBtn.Click += (_, _) => manager.PauseAll();
@@ -232,12 +248,12 @@ internal sealed class DownloadManagerDialog : Form
         root.Controls.Add(toolRow, 0, 2);
 
         // Row 3: Downloads Grid Card
-        var gridCard = new CardPanel { Dock = DockStyle.Fill, Padding = new(8), Margin = new(0, 0, 0, 6) };
+        gridCard = new CardPanel { Dock = DockStyle.Fill, Padding = new(8), Margin = new(0, 0, 0, 6) };
         gridCard.ApplyTheme(palette);
         grid.BackgroundColor = palette.Surface;
         grid.GridColor = palette.Border;
         grid.EmptyForeColor = palette.TextMuted;
-        grid.EmptyMessage = "No downloads yet — click '+ New Download' or copy any file link to accelerate across all active connections.";
+        grid.EmptyMessage = Strings.T("No downloads yet — click '+ New Download' or copy any file link to accelerate across all active connections.");
         grid.DefaultCellStyle.BackColor = palette.Surface;
         grid.DefaultCellStyle.ForeColor = palette.TextPrimary;
         grid.DefaultCellStyle.SelectionBackColor = palette.SelectionBack;
@@ -260,7 +276,7 @@ internal sealed class DownloadManagerDialog : Form
             ("Status", 95, DataGridViewContentAlignment.MiddleCenter)
         })
         {
-            var i = grid.Columns.Add(col.Name, col.Name);
+            var i = grid.Columns.Add(col.Name, Strings.T(col.Name));
             grid.Columns[i].FillWeight = col.Weight;
             grid.Columns[i].SortMode = DataGridViewColumnSortMode.NotSortable;
             grid.Columns[i].DefaultCellStyle.Alignment = col.Align;
@@ -279,17 +295,7 @@ internal sealed class DownloadManagerDialog : Form
             }
         };
 
-        itemMenu.Items.Add("Pause / Resume", null, (_, _) => ToggleSelectedPauseResume());
-        itemMenu.Items.Add("Retry", null, (_, _) => { if (Selected() is { } it) manager.Resume(it.Id); });
-        itemMenu.Items.Add("Replace Expired URL…", null, (_, _) => ReplaceSelectedUrl());
-        itemMenu.Items.Add(new ToolStripSeparator());
-        itemMenu.Items.Add("Open File", null, (_, _) => OpenSelectedFile());
-        itemMenu.Items.Add("Open Containing Folder", null, (_, _) => OpenSelectedFolder());
-        itemMenu.Items.Add("Copy Download URL", null, (_, _) => { if (Selected() is { } it) try { Clipboard.SetText(it.Url); } catch { } });
-        itemMenu.Items.Add(new ToolStripSeparator());
-        itemMenu.Items.Add("Remove from List", null, (_, _) => { if (Selected() is { } it) manager.Remove(it.Id, deleteFile: false); });
-        itemMenu.Items.Add("Delete Download & File", null, (_, _) => DeleteSelectedWithFile());
-        ThemePalette.StyleMenu(itemMenu, palette);
+        RebuildItemMenu();
         grid.ContextMenuStrip = itemMenu;
 
         gridCard.Controls.Add(grid);
@@ -322,21 +328,97 @@ internal sealed class DownloadManagerDialog : Form
         UpdateSelectionButtons();
     }
 
+    private void RebuildItemMenu()
+    {
+        foreach (var old in itemMenu.Items.Cast<ToolStripItem>().ToArray()) old.Dispose();
+        itemMenu.Items.Clear();
+        itemMenu.Items.Add(Strings.T("Pause / Resume"), null, (_, _) => ToggleSelectedPauseResume());
+        itemMenu.Items.Add(Strings.T("Retry"), null, (_, _) => { if (Selected() is { } it) manager.Resume(it.Id); });
+        itemMenu.Items.Add(Strings.T("Replace Expired URL…"), null, (_, _) => ReplaceSelectedUrl());
+        itemMenu.Items.Add(new ToolStripSeparator());
+        itemMenu.Items.Add(Strings.T("Open File"), null, (_, _) => OpenSelectedFile());
+        itemMenu.Items.Add(Strings.T("Open Containing Folder"), null, (_, _) => OpenSelectedFolder());
+        itemMenu.Items.Add(Strings.T("Copy Download URL"), null, (_, _) => { if (Selected() is { } it) try { Clipboard.SetText(it.Url); } catch { } });
+        itemMenu.Items.Add(new ToolStripSeparator());
+        itemMenu.Items.Add(Strings.T("Remove from List"), null, (_, _) => { if (Selected() is { } it) manager.Remove(it.Id, deleteFile: false); });
+        itemMenu.Items.Add(Strings.T("Delete Download & File"), null, (_, _) => DeleteSelectedWithFile());
+        ThemePalette.StyleMenu(itemMenu, palette);
+    }
+
+    internal void ApplyThemeAndLanguage(ThemePalette nextPalette, Settings nextSettings)
+    {
+        palette = nextPalette;
+        settings = nextSettings;
+        if (IsHandleCreated) ThemePalette.ApplyTitleBar(this, palette.Dark);
+        Text = Strings.T("NetSwitch Multi-WAN Download Manager");
+        BackColor = palette.Canvas;
+        ForeColor = palette.TextPrimary;
+        titleLabel.Text = Strings.T("Download Manager");
+        titleLabel.ForeColor = palette.TextPrimary;
+        bondHeaderLabel.Text = Strings.T("MULTI-WAN BONDING (PLEXO ENGINE) — CLICK ANY CONNECTION TO INCLUDE OR EXCLUDE FROM DOWNLOADS");
+        bondHeaderLabel.ForeColor = palette.Accent;
+        bondCard.ApplyTheme(palette);
+        networkChipsFlow.BackColor = palette.Surface;
+        if (bondCard.Controls.Count > 0) bondCard.Controls[0].BackColor = palette.Surface;
+        filterBar.SetLabels(Strings.T("All"), Strings.T("Active"), Strings.T("Paused"), Strings.T("Done"));
+        filterBar.ApplyTheme(palette);
+        categoryCombo.BackColor = palette.Surface;
+        categoryCombo.ForeColor = palette.TextPrimary;
+        categoryCombo.Invalidate();
+        searchWrap.ApplyTheme(palette);
+        searchBox.BackColor = palette.Surface;
+        searchBox.ForeColor = palette.TextPrimary;
+        newDownloadButton.Text = Strings.T("+ New Download");
+        clearBtn.Text = Strings.T("Clear Done");
+        resumeAllBtn.Text = Strings.T("Resume All");
+        pauseAllBtn.Text = Strings.T("Pause All");
+        batchBtn.Text = Strings.T("Batch Add");
+        pasteBtn.Text = Strings.T("Paste URL");
+        openFolderButton.Text = Strings.T("Open Folder");
+        replaceUrlButton.Text = Strings.T("Replace URL");
+        removeButton.Text = Strings.T("Remove");
+        foreach (var b in new[] { newDownloadButton, slowModeButton, clearBtn, resumeAllBtn, pauseAllBtn, batchBtn, pasteBtn, pauseResumeButton, openFolderButton, replaceUrlButton, removeButton })
+            b.ApplyTheme(palette);
+        gridCard.ApplyTheme(palette);
+        grid.BackgroundColor = palette.Surface;
+        grid.GridColor = palette.Border;
+        grid.EmptyForeColor = palette.TextMuted;
+        grid.EmptyMessage = Strings.T("No downloads yet — click '+ New Download' or copy any file link to accelerate across all active connections.");
+        grid.DefaultCellStyle.BackColor = palette.Surface;
+        grid.DefaultCellStyle.ForeColor = palette.TextPrimary;
+        grid.DefaultCellStyle.SelectionBackColor = palette.SelectionBack;
+        grid.DefaultCellStyle.SelectionForeColor = palette.TextPrimary;
+        grid.ColumnHeadersDefaultCellStyle.BackColor = palette.GridHeaderBack;
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = palette.TextSecondary;
+        grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = palette.GridHeaderBack;
+        grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = palette.TextSecondary;
+        foreach (DataGridViewColumn col in grid.Columns)
+            col.HeaderText = Strings.T(col.Name);
+        statusLabel.ForeColor = palette.TextSecondary;
+        RebuildItemMenu();
+        lastChipSignature = "";
+        AssignAdapterColors();
+        RefreshHeaderStats();
+        RefreshNetworkChips();
+        RefreshGrid();
+        Invalidate(true);
+    }
+
     private void RefreshHeaderStats()
     {
         var agg = manager.TotalAggregateSpeedBytesPerSec();
         var activeCount = manager.Snapshot().Count(i => i.Status is DownloadStatus.Downloading or DownloadStatus.Probing);
         totalSpeedPill.SetState(
-            agg > 0 ? $"↓ {TrafficFormat.Rate(agg)} ({activeCount} active)" : activeCount > 0 ? $"Connecting ({activeCount})" : "Idle • 0 B/s",
+            agg > 0 ? Strings.F("↓ {0} ({1} active)", TrafficFormat.Rate(agg), activeCount) : activeCount > 0 ? Strings.F("Connecting ({0})", activeCount) : Strings.T("Idle • 0 B/s"),
             agg > 0 ? palette.Success : palette.Accent,
             agg > 0 ? palette.SuccessSoft : palette.AccentSoft,
             pulse: agg > 0);
 
-        slowModeButton.Text = manager.SlowMode ? "Slow Mode ✓" : "Slow Mode";
+        slowModeButton.Text = Strings.T(manager.SlowMode ? "Slow Mode ✓" : "Slow Mode");
         slowModeButton.Variant = manager.SlowMode ? ButtonVariant.Default : ButtonVariant.Ghost;
         statusLabel.Text = manager.SlowMode
-            ? "Slow Mode active (1.5 MB/s cap for smooth gaming & calls)."
-            : $"Default folder: {(string.IsNullOrWhiteSpace(settings.DownloadFolder) ? Preferences.DefaultDownloadFolder : settings.DownloadFolder)}";
+            ? Strings.T("Slow Mode active (1.5 MB/s cap for smooth gaming & calls).")
+            : Strings.F("Default folder: {0}", string.IsNullOrWhiteSpace(settings.DownloadFolder) ? Preferences.DefaultDownloadFolder : settings.DownloadFolder);
     }
 
     private void RefreshNetworkChips()
@@ -349,6 +431,7 @@ internal sealed class DownloadManagerDialog : Form
         {
             lastChipSignature = sig;
             AssignAdapterColors();
+            foreach (var old in networkChipsFlow.Controls.Cast<Control>().ToArray()) old.Dispose();
             networkChipsFlow.Controls.Clear();
             chipButtons.Clear();
 
@@ -370,7 +453,7 @@ internal sealed class DownloadManagerDialog : Form
             {
                 networkChipsFlow.Controls.Add(new Label
                 {
-                    Text = "Using System / Proxy route (connect 2+ physical networks like Ethernet + Wi-Fi or USB Hotspot to combine speeds).",
+                    Text = Strings.T("Using System / Proxy route (connect 2+ physical networks like Ethernet + Wi-Fi or USB Hotspot to combine speeds)."),
                     AutoSize = true, Font = subFont, ForeColor = palette.TextSecondary, Margin = new(0, 4, 0, 4)
                 });
             }
@@ -457,7 +540,7 @@ internal sealed class DownloadManagerDialog : Form
             var subRect = new Rectangle(e.CellBounds.X + pad, e.CellBounds.Y + topH, Math.Max(30, e.CellBounds.Width - pad * 2), botH);
             TextRenderer.DrawText(g, item.FileName, boldFont, textRect, palette.TextPrimary,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            var sub = !string.IsNullOrWhiteSpace(item.Error) ? item.Error : $"{item.Category}  •  {item.Folder}";
+            var sub = !string.IsNullOrWhiteSpace(item.Error) ? item.Error : $"{Strings.T(item.Category.ToString())}  •  {item.Folder}";
             TextRenderer.DrawText(g, sub, subFont, subRect, !string.IsNullOrWhiteSpace(item.Error) ? palette.Danger : palette.TextSecondary,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             e.Handled = true;
@@ -531,7 +614,7 @@ internal sealed class DownloadManagerDialog : Form
             var topH = Math.Max(18, (int)(e.CellBounds.Height * 0.50));
             var botH = Math.Max(14, e.CellBounds.Height - topH - 4);
             var spdText = item.Status == DownloadStatus.Downloading ? $"↓ {TrafficFormat.Rate(item.AggregateSpeedBytesPerSec)}" : "—";
-            var etaText = item.EtaSeconds is { } eta and > 0 ? $"ETA {FormatEta(eta)}" : item.Status == DownloadStatus.Completed ? "Done" : "—";
+            var etaText = item.EtaSeconds is { } eta and > 0 ? Strings.F("ETA {0}", FormatEta(eta)) : item.Status == DownloadStatus.Completed ? Strings.T("Done") : "—";
             TextRenderer.DrawText(g, spdText, boldFont, new Rectangle(e.CellBounds.X + pad, e.CellBounds.Y + 4, e.CellBounds.Width - pad * 2, topH),
                 item.Status == DownloadStatus.Downloading ? palette.AccentLight : palette.TextMuted,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
@@ -551,7 +634,7 @@ internal sealed class DownloadManagerDialog : Form
                 netText = string.Join(", ", item.BytesByAdapter.OrderByDescending(p => p.Value).Take(2)
                     .Select(p => $"{adapterLabels.GetValueOrDefault(p.Key, "Net")} ({TrafficFormat.Volume(p.Value)})"));
             else
-                netText = $"{Math.Max(1, item.SelectedAdapterIds.Length)} network(s)";
+                netText = Strings.F("{0} network(s)", Math.Max(1, item.SelectedAdapterIds.Length));
             TextRenderer.DrawText(g, netText, subFont, Rectangle.Inflate(e.CellBounds, -pad, 0), palette.TextSecondary,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             e.Handled = true;
@@ -568,7 +651,7 @@ internal sealed class DownloadManagerDialog : Form
                 DownloadStatus.Failed or DownloadStatus.Cancelled => (palette.DangerSoft, palette.Danger),
                 _ => (palette.SurfaceAlt, palette.TextSecondary)
             };
-            UiDraw.DrawBadge(g, e.CellBounds, item.Status.ToString(), badgeFont, fill, fg);
+            UiDraw.DrawBadge(g, e.CellBounds, Strings.T(item.Status.ToString()), badgeFont, fill, fg);
             e.Handled = true;
         }
     }
@@ -580,7 +663,7 @@ internal sealed class DownloadManagerDialog : Form
         var sel = Selected();
         var has = sel is not null;
         pauseResumeButton.Enabled = has && sel!.Status != DownloadStatus.Completed;
-        pauseResumeButton.Text = sel?.Status is DownloadStatus.Downloading or DownloadStatus.Probing ? "Pause" : "Resume";
+        pauseResumeButton.Text = Strings.T(sel?.Status is DownloadStatus.Downloading or DownloadStatus.Probing ? "Pause" : "Resume");
         openFolderButton.Enabled = has;
         replaceUrlButton.Enabled = has && sel!.Status != DownloadStatus.Completed;
         removeButton.Enabled = has;
@@ -619,7 +702,7 @@ internal sealed class DownloadManagerDialog : Form
         if (Selected() is not { } sel) return;
         using var dlg = new Form
         {
-            Text = "Replace Expired Download URL", FormBorderStyle = FormBorderStyle.FixedDialog,
+            Text = Strings.T("Replace Expired Download URL"), FormBorderStyle = FormBorderStyle.FixedDialog,
             MinimizeBox = false, MaximizeBox = false, StartPosition = FormStartPosition.CenterParent,
             ShowInTaskbar = false, Font = Font, BackColor = palette.Canvas, ForeColor = palette.TextPrimary
         };
@@ -630,8 +713,8 @@ internal sealed class DownloadManagerDialog : Form
         panel.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(dlg, 40)));
         var input = new TextBox { Dock = DockStyle.Top, Text = sel.Url, BackColor = palette.SurfaceAlt, ForeColor = palette.TextPrimary, BorderStyle = BorderStyle.FixedSingle };
         var btns = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new(0, 6, 0, 0) };
-        var cancel = new RoundedButton { Text = "Cancel", DialogResult = DialogResult.Cancel }; cancel.ApplyTheme(palette); cancel.Margin = new(8, 0, 0, 0);
-        var ok = new RoundedButton { Text = "Update & Resume", DialogResult = DialogResult.OK, Variant = ButtonVariant.Primary }; ok.ApplyTheme(palette);
+        var cancel = new RoundedButton { Text = Strings.T("Cancel"), DialogResult = DialogResult.Cancel }; cancel.ApplyTheme(palette); cancel.Margin = new(8, 0, 0, 0);
+        var ok = new RoundedButton { Text = Strings.T("Update & Resume"), DialogResult = DialogResult.OK, Variant = ButtonVariant.Primary }; ok.ApplyTheme(palette);
         btns.Controls.AddRange([cancel, ok]);
         panel.Controls.Add(input);
         panel.Controls.Add(btns);
@@ -647,7 +730,7 @@ internal sealed class DownloadManagerDialog : Form
     private void DeleteSelectedWithFile()
     {
         if (Selected() is not { } sel) return;
-        if (MessageBox.Show(this, $"Delete '{sel.FileName}' and its downloaded file from disk?", "Delete Download", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+        if (MessageBox.Show(this, Strings.F("Delete '{0}' and its downloaded file from disk?", sel.FileName), Strings.T("Delete Download"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
             manager.Remove(sel.Id, deleteFile: true);
     }
 
@@ -682,7 +765,7 @@ internal sealed class DownloadManagerDialog : Form
     {
         using var dlg = new Form
         {
-            Text = "Batch Add Downloads", FormBorderStyle = FormBorderStyle.FixedDialog,
+            Text = Strings.T("Batch Add Downloads"), FormBorderStyle = FormBorderStyle.FixedDialog,
             MinimizeBox = false, MaximizeBox = false, StartPosition = FormStartPosition.CenterParent,
             ShowInTaskbar = false, Font = Font, BackColor = palette.Canvas, ForeColor = palette.TextPrimary
         };
@@ -692,11 +775,11 @@ internal sealed class DownloadManagerDialog : Form
         panel.RowStyles.Add(new(SizeType.AutoSize));
         panel.RowStyles.Add(new(SizeType.Percent, 100));
         panel.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(dlg, 42)));
-        panel.Controls.Add(new Label { Text = "Paste one download URL per line (all active Multi-WAN networks will be combined):", AutoSize = true, ForeColor = palette.TextSecondary, Margin = new(0, 0, 0, 8) });
+        panel.Controls.Add(new Label { Text = Strings.T("Paste one download URL per line (all active Multi-WAN networks will be combined):"), AutoSize = true, ForeColor = palette.TextSecondary, Margin = new(0, 0, 0, 8) });
         var box = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, BackColor = palette.SurfaceAlt, ForeColor = palette.TextPrimary, BorderStyle = BorderStyle.FixedSingle };
         var btns = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new(0, 8, 0, 0) };
-        var cancel = new RoundedButton { Text = "Cancel", DialogResult = DialogResult.Cancel }; cancel.ApplyTheme(palette); cancel.Margin = new(8, 0, 0, 0);
-        var ok = new RoundedButton { Text = "Queue All", DialogResult = DialogResult.OK, Variant = ButtonVariant.Primary }; ok.ApplyTheme(palette);
+        var cancel = new RoundedButton { Text = Strings.T("Cancel"), DialogResult = DialogResult.Cancel }; cancel.ApplyTheme(palette); cancel.Margin = new(8, 0, 0, 0);
+        var ok = new RoundedButton { Text = Strings.T("Queue All"), DialogResult = DialogResult.OK, Variant = ButtonVariant.Primary }; ok.ApplyTheme(palette);
         btns.Controls.AddRange([cancel, ok]);
         panel.Controls.Add(box);
         panel.Controls.Add(btns);
@@ -779,7 +862,7 @@ internal sealed class NewDownloadDialog : Form
         this.displayName = displayName;
         this.palette = palette;
 
-        Text = "New Multi-WAN Download";
+        Text = Strings.T("New Multi-WAN Download");
         dialogIcon = BrandIcons.LoadAppIcon();
         if (dialogIcon is not null) Icon = dialogIcon;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -822,9 +905,9 @@ internal sealed class NewDownloadDialog : Form
         var urlRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 2, Margin = new(0, 0, 0, 8) };
         urlRow.ColumnStyles.Add(new(SizeType.Percent, 100));
         urlRow.ColumnStyles.Add(new(SizeType.AutoSize));
-        urlRow.Controls.Add(new Label { Text = "Download URL:", AutoSize = true, ForeColor = palette.TextSecondary }, 0, 0);
+        urlRow.Controls.Add(new Label { Text = Strings.T("Download URL:"), AutoSize = true, ForeColor = palette.TextSecondary }, 0, 0);
         urlBox.BackColor = palette.SurfaceAlt; urlBox.ForeColor = palette.TextPrimary;
-        var inspectBtn = new RoundedButton { Text = "Inspect URL", Variant = ButtonVariant.Default, Margin = new(8, 0, 0, 0) };
+        var inspectBtn = new RoundedButton { Text = Strings.T("Inspect URL"), Variant = ButtonVariant.Default, Margin = new(8, 0, 0, 0) };
         inspectBtn.ApplyTheme(palette);
         inspectBtn.Click += async (_, _) => await InspectUrlAsync(inspectBtn);
         urlRow.Controls.Add(urlBox, 0, 1);
@@ -836,11 +919,11 @@ internal sealed class NewDownloadDialog : Form
         fileGrid.ColumnStyles.Add(new(SizeType.Percent, 45));
         fileGrid.ColumnStyles.Add(new(SizeType.Percent, 55));
         fileGrid.ColumnStyles.Add(new(SizeType.AutoSize));
-        fileGrid.Controls.Add(new Label { Text = "File Name:", AutoSize = true, ForeColor = palette.TextSecondary }, 0, 0);
-        fileGrid.Controls.Add(new Label { Text = "Save To Folder:", AutoSize = true, ForeColor = palette.TextSecondary }, 1, 0);
+        fileGrid.Controls.Add(new Label { Text = Strings.T("File Name:"), AutoSize = true, ForeColor = palette.TextSecondary }, 0, 0);
+        fileGrid.Controls.Add(new Label { Text = Strings.T("Save To Folder:"), AutoSize = true, ForeColor = palette.TextSecondary }, 1, 0);
         fileNameBox.BackColor = palette.SurfaceAlt; fileNameBox.ForeColor = palette.TextPrimary; fileNameBox.Margin = new(0, 2, 8, 0);
         folderBox.BackColor = palette.SurfaceAlt; folderBox.ForeColor = palette.TextPrimary; folderBox.Margin = new(0, 2, 8, 0);
-        var browseBtn = new RoundedButton { Text = "Browse…", Variant = ButtonVariant.Ghost, Margin = new(0, 0, 0, 0) };
+        var browseBtn = new RoundedButton { Text = Strings.T("Browse…"), Variant = ButtonVariant.Ghost, Margin = new(0, 0, 0, 0) };
         browseBtn.ApplyTheme(palette);
         browseBtn.Click += (_, _) =>
         {
@@ -853,7 +936,7 @@ internal sealed class NewDownloadDialog : Form
         root.Controls.Add(fileGrid, 0, 1);
 
         probeLabel.ForeColor = palette.AccentLight;
-        probeLabel.Text = "Select multiple connections below to combine their bandwidth simultaneously.";
+        probeLabel.Text = Strings.T("Select multiple connections below to combine their bandwidth simultaneously.");
         probeLabel.Margin = new(0, 2, 0, 8);
         root.Controls.Add(probeLabel, 0, 2);
 
@@ -869,8 +952,8 @@ internal sealed class NewDownloadDialog : Form
             netStack.Controls.Add(sw);
         }
         foreach (var a in adapters.Where(a => a.Physical && a.Eligible))
-            AddNetToggle(a.Id, $"{displayName(a)}  ({a.Kind})", true);
-        AddNetToggle(MultiWanDownloadManager.SystemAdapterId, "System / Proxy Route (default Windows egress)", netToggles.Count == 0);
+            AddNetToggle(a.Id, $"{displayName(a)}  ({Strings.T(a.Kind)})", true);
+        AddNetToggle(MultiWanDownloadManager.SystemAdapterId, Strings.T("System / Proxy Route (default Windows egress)"), netToggles.Count == 0);
         netCard.Controls.Add(netStack);
         root.Controls.Add(netCard, 0, 3);
 
@@ -882,22 +965,22 @@ internal sealed class NewDownloadDialog : Form
         stepRow.ColumnStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 148)));
         streamsStepper.ApplyTheme(palette);
         limitStepper.ApplyTheme(palette);
-        stepRow.Controls.Add(new Label { Text = "Streams / Net:", AutoSize = true, ForeColor = palette.TextSecondary, Margin = new(0, 7, 8, 0) }, 0, 0);
+        stepRow.Controls.Add(new Label { Text = Strings.T("Streams / Net:"), AutoSize = true, ForeColor = palette.TextSecondary, Margin = new(0, 7, 8, 0) }, 0, 0);
         stepRow.Controls.Add(streamsStepper, 1, 0);
-        stepRow.Controls.Add(new Label { Text = "Speed Limit (0=∞):", AutoSize = true, ForeColor = palette.TextSecondary, Margin = new(14, 7, 8, 0) }, 2, 0);
+        stepRow.Controls.Add(new Label { Text = Strings.T("Speed Limit (0=∞):"), AutoSize = true, ForeColor = palette.TextSecondary, Margin = new(14, 7, 8, 0) }, 2, 0);
         stepRow.Controls.Add(limitStepper, 3, 0);
         root.Controls.Add(stepRow, 0, 4);
 
         // Buttons
         var btns = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new(0, 6, 0, 0) };
-        var cancel = new RoundedButton { Text = "Cancel", DialogResult = DialogResult.Cancel }; cancel.ApplyTheme(palette); cancel.Margin = new(8, 0, 0, 0);
-        var start = new RoundedButton { Text = "Start Bonded Download", Variant = ButtonVariant.Primary }; start.ApplyTheme(palette);
+        var cancel = new RoundedButton { Text = Strings.T("Cancel"), DialogResult = DialogResult.Cancel }; cancel.ApplyTheme(palette); cancel.Margin = new(8, 0, 0, 0);
+        var start = new RoundedButton { Text = Strings.T("Start Bonded Download"), Variant = ButtonVariant.Primary }; start.ApplyTheme(palette);
         start.Click += (_, _) =>
         {
             if (!Uri.TryCreate(urlBox.Text.Trim(), UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https"))
             {
                 probeLabel.ForeColor = palette.Danger;
-                probeLabel.Text = "Enter a valid http:// or https:// download URL.";
+                probeLabel.Text = Strings.T("Enter a valid http:// or https:// download URL.");
                 return;
             }
             DialogResult = DialogResult.OK;
@@ -914,7 +997,7 @@ internal sealed class NewDownloadDialog : Form
         if (!Uri.TryCreate(url, UriKind.Absolute, out _)) { probeLabel.Text = "Invalid URL."; return; }
         btn.Enabled = false;
         probeLabel.ForeColor = palette.TextSecondary;
-        probeLabel.Text = "Probing server headers & Range support…";
+        probeLabel.Text = Strings.T("Probing server headers & Range support…");
         try
         {
             var info = await Task.Run(() => MultiWanDownloadManager.ProbeAsync(url, null, CancellationToken.None));

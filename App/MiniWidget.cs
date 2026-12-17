@@ -8,6 +8,9 @@ internal sealed class MiniWidget : Form
     private readonly Action onOpenDashboard;
     private readonly Action onSwitchNextBest;
     private readonly Action onHideRequested;
+    private readonly ToolStripMenuItem openMenuItem = new();
+    private readonly ToolStripMenuItem nextBestMenuItem = new();
+    private readonly ToolStripMenuItem hideMenuItem = new();
     private readonly ContextMenuStrip menu = new();
     private readonly System.Windows.Forms.Timer fullscreenTimer = new() { Interval = 1000 };
     private bool edgeSnapEnabled = true;
@@ -45,16 +48,50 @@ internal sealed class MiniWidget : Form
         var area = Screen.PrimaryScreen?.WorkingArea ?? Screen.FromPoint(Cursor.Position).WorkingArea;
         Location = new Point(area.Right - Width - ThemePalette.Scale(this, 18), area.Top + ThemePalette.Scale(this, 18));
 
-        menu.Items.Add("Open NetSwitch", null, (_, _) => onOpenDashboard());
-        menu.Items.Add("Switch to Next Best", null, (_, _) => onSwitchNextBest());
+        openMenuItem.Click += (_, _) => onOpenDashboard();
+        nextBestMenuItem.Click += (_, _) => onSwitchNextBest();
+        hideMenuItem.Click += (_, _) => onHideRequested();
+        menu.Items.Add(openMenuItem);
+        menu.Items.Add(nextBestMenuItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Hide Floating Widget", null, (_, _) => onHideRequested());
+        menu.Items.Add(hideMenuItem);
+        ApplyLocalization();
         ContextMenuStrip = menu;
 
         fullscreenTimer.Tick += (_, _) => CheckFullscreen();
         fullscreenTimer.Start();
 
         ApplyTheme(ThemePalette.DarkTheme);
+    }
+
+    protected override bool ShowWithoutActivation => true;
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= NonActivatingWindow.WsExNoActivate | NonActivatingWindow.WsExToolWindow | NonActivatingWindow.WsExTopMost;
+            return cp;
+        }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == NonActivatingWindow.WmMouseActivate)
+        {
+            m.Result = (IntPtr)NonActivatingWindow.MaNoActivate;
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    internal void ApplyLocalization()
+    {
+        openMenuItem.Text = Strings.T("Open NetSwitch");
+        nextBestMenuItem.Text = Strings.T("Switch to Next Best");
+        hideMenuItem.Text = Strings.T("Hide Floating Widget");
+        Invalidate();
     }
 
     internal void ConfigureBehavior(bool edgeSnap, bool hideFullscreen)
@@ -64,7 +101,7 @@ internal sealed class MiniWidget : Form
         if (!autoHideFullscreen && hiddenByFullscreen && userVisible)
         {
             hiddenByFullscreen = false;
-            Show();
+            NonActivatingWindow.ShowNoActivate(this);
         }
     }
 
@@ -72,7 +109,7 @@ internal sealed class MiniWidget : Form
     {
         userVisible = visible;
         hiddenByFullscreen = false;
-        if (visible) Show();
+        if (visible) NonActivatingWindow.ShowNoActivate(this);
         else Hide();
     }
 
@@ -88,7 +125,7 @@ internal sealed class MiniWidget : Form
         else if (!fs && hiddenByFullscreen && !Visible)
         {
             hiddenByFullscreen = false;
-            Show();
+            NonActivatingWindow.ShowNoActivate(this);
         }
     }
 
@@ -109,7 +146,7 @@ internal sealed class MiniWidget : Form
     internal void UpdateDisplay(string name, Health? health, bool paused, double? latencyMs, TrafficSnapshot? traffic)
     {
         var nextName = string.IsNullOrWhiteSpace(name) ? "NetSwitch" : name;
-        var nextLat = paused ? "Paused" : latencyMs is { } ms ? $"{ms:0} ms" : "—";
+        var nextLat = paused ? Strings.T("Paused") : latencyMs is { } ms ? $"{ms:0} ms" : "—";
         var nextTraffic = traffic is null
             ? "↓ 0 B/s  ↑ 0 B/s"
             : $"↓ {TrafficFormat.Rate(traffic.RxBytesPerSec)}  ↑ {TrafficFormat.Rate(traffic.TxBytesPerSec)}";

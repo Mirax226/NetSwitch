@@ -11,6 +11,7 @@ internal sealed class HistoryDialog : Form
     private readonly SmoothGrid grid = new() { Dock = DockStyle.Fill };
     private readonly Label summaryLabel = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Font headerFont = new("Segoe UI Semibold", 9f);
+    private readonly Font summaryFont = new("Segoe UI Semibold", 9.25f);
     private readonly Font badgeFont = new("Segoe UI Semibold", 8.25f);
     private readonly Icon? dialogIcon;
 
@@ -20,7 +21,7 @@ internal sealed class HistoryDialog : Form
         this.onClear = onClear;
         palette = ThemePalette.For(dark);
 
-        Text = "Switch History";
+        Text = Strings.T("Switch History");
         dialogIcon = BrandIcons.LoadAppIcon();
         if (dialogIcon is not null) Icon = dialogIcon;
         Font = new("Segoe UI", 9.25f);
@@ -50,15 +51,15 @@ internal sealed class HistoryDialog : Form
         Controls.Add(layout);
 
         summaryLabel.ForeColor = palette.TextSecondary;
-        summaryLabel.Font = new("Segoe UI Semibold", 9.25f);
+        summaryLabel.Font = summaryFont;
         layout.Controls.Add(summaryLabel);
 
-        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Time", HeaderText = "Time", FillWeight = 24, SortMode = DataGridViewColumnSortMode.NotSortable });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Connection", HeaderText = "Connection", FillWeight = 26, SortMode = DataGridViewColumnSortMode.NotSortable });
-        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Outcome", HeaderText = "Outcome / Reason", FillWeight = 50, SortMode = DataGridViewColumnSortMode.NotSortable });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Time", HeaderText = Strings.T("Time"), FillWeight = 24, SortMode = DataGridViewColumnSortMode.NotSortable });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Connection", HeaderText = Strings.T("Connection"), FillWeight = 26, SortMode = DataGridViewColumnSortMode.NotSortable });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Outcome", HeaderText = Strings.T("Outcome / Reason"), FillWeight = 50, SortMode = DataGridViewColumnSortMode.NotSortable });
         grid.RowTemplate.Height = ThemePalette.Scale(this, 36);
         grid.EmptyForeColor = palette.TextMuted;
-        grid.EmptyMessage = "No switch events recorded yet.";
+        grid.EmptyMessage = Strings.T("No switch events recorded yet.");
         grid.BackgroundColor = palette.Surface;
         grid.GridColor = palette.Border;
         grid.DefaultCellStyle.BackColor = palette.Surface;
@@ -80,15 +81,15 @@ internal sealed class HistoryDialog : Form
         layout.Controls.Add(card);
 
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new(0, 6, 0, 0) };
-        var close = new RoundedButton { Text = "Close", DialogResult = DialogResult.OK };
-        var exportCsv = new RoundedButton { Text = "Export CSV…" };
+        var close = new RoundedButton { Text = Strings.T("Close"), DialogResult = DialogResult.OK };
+        var exportCsv = new RoundedButton { Text = Strings.T("Export CSV…") };
         exportCsv.Click += (_, _) => ExportCsv();
-        var copy = new RoundedButton { Text = "Copy All" };
+        var copy = new RoundedButton { Text = Strings.T("Copy All") };
         copy.Click += (_, _) => CopyAll();
-        var clear = new RoundedButton { Text = "Clear History", Variant = ButtonVariant.Danger, Enabled = onClear is not null && events.Count > 0 };
+        var clear = new RoundedButton { Text = Strings.T("Clear History"), Variant = ButtonVariant.Danger, Enabled = onClear is not null && events.Count > 0 };
         clear.Click += (_, _) =>
         {
-            if (MessageBox.Show(this, "Clear all recorded switch history?", "Switch History",
+            if (MessageBox.Show(this, Strings.T("Clear all recorded switch history?"), Strings.T("Switch History"),
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             onClear?.Invoke();
             Populate();
@@ -111,14 +112,14 @@ internal sealed class HistoryDialog : Form
         var switched = events.Count(e => e.Outcome.StartsWith("Switched", StringComparison.OrdinalIgnoreCase));
         var failed = events.Count - switched;
         var last = events.LastOrDefault()?.At.ToLocalTime().ToString("g") ?? "—";
-        summaryLabel.Text = $"Total events: {events.Count}   •   Successful switches: {switched}   •   Failed / Notices: {failed}   •   Latest: {last}";
+        summaryLabel.Text = Strings.F("Total events: {0}   •   Successful switches: {1}   •   Failed / Notices: {2}   •   Latest: {3}", events.Count, switched, failed, last);
         foreach (var item in events.AsEnumerable().Reverse())
         {
             var idx = grid.Rows.Add(item.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), item.Connection, item.Outcome);
             grid.Rows[idx].Tag = item;
         }
         if (events.Count == 0)
-            grid.Rows.Add("—", "—", "No switch events recorded yet.");
+            grid.Rows.Add("—", "—", Strings.T("No switch events recorded yet."));
     }
 
     private void PaintOutcomeCell(object? sender, DataGridViewCellPaintingEventArgs e)
@@ -136,7 +137,7 @@ internal sealed class HistoryDialog : Form
     {
         using var dialog = new SaveFileDialog
         {
-            Title = "Export Switch History CSV",
+            Title = Strings.T("Export Switch History CSV"),
             Filter = "CSV files (*.csv)|*.csv",
             FileName = $"netswitch-history-{DateTime.Now:yyyyMMdd-HHmmss}.csv"
         };
@@ -171,6 +172,7 @@ internal sealed class HistoryDialog : Form
         {
             dialogIcon?.Dispose();
             headerFont.Dispose();
+            summaryFont.Dispose();
             badgeFont.Dispose();
         }
         base.Dispose(disposing);

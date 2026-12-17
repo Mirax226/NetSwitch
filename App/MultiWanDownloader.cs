@@ -300,15 +300,48 @@ internal sealed class MultiWanDownloadManager : IDisposable
     {
         var item = Find(id);
         if (item is null) return;
+        var worker = item.WorkerTask;
+        var partPath = item.PartPath;
+        var destPath = item.DestinationPath;
         Cancel(id);
         lock (listLock) items.Remove(item);
         if (deleteFile)
         {
-            try { if (File.Exists(item.PartPath)) File.Delete(item.PartPath); } catch { }
-            try { if (File.Exists(item.DestinationPath)) File.Delete(item.DestinationPath); } catch { }
+            if (worker is { IsCompleted: false })
+            {
+                _ = Task.Run(async () =>
+                {
+                    try { await worker.WaitAsync(TimeSpan.FromSeconds(3)).ConfigureAwait(false); } catch { }
+                    DeleteFileWithRetry(partPath);
+                    DeleteFileWithRetry(destPath);
+                });
+            }
+            else
+            {
+                DeleteFileWithRetry(partPath);
+                DeleteFileWithRetry(destPath);
+            }
         }
         SaveState();
         NotifyChanged(force: true);
+    }
+
+    private static void DeleteFileWithRetry(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(path)) return;
+                File.Delete(path);
+                return;
+            }
+            catch
+            {
+                if (attempt < 4) Thread.Sleep(80);
+            }
+        }
     }
 
     internal void PauseAll()

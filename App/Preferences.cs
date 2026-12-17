@@ -54,6 +54,12 @@ internal static class Preferences
             settings.Theme is not ("Follow System" or "Dark" or "Light") ||
             settings.Language is not ("English" or "فارسی") ||
             settings.TrayIconStyle is not ("BrandBadge" or "StatusColor") ||
+            settings.DisconnectSound is not ("SoftChime" or "DoubleBeep" or "AlertPulse" or "RadarPing" or "UrgentTone" or "Custom" or "None") ||
+            settings.DisconnectSoundPath is null ||
+            settings.SoundVolumePercent is < 0 or > 100 ||
+            settings.PopupPosition is not ("BottomRight" or "BottomLeft" or "TopRight" or "TopLeft" or "TopCenter" or "BottomCenter" or "Custom") ||
+            settings.PopupSize is not ("Compact" or "Medium" or "Large") ||
+            settings.PopupScalePercent is < 80 or > 150 ||
             settings.SwitchUndoSeconds is < 3 or > 60 ||
             settings.DownloadStreamsPerAdapter is < 1 or > 16 ||
             settings.MaxConcurrentDownloads is < 1 or > 8 ||

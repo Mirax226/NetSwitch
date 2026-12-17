@@ -636,8 +636,9 @@ internal sealed class LatencySparkline : Control
 {
     private ThemePalette palette = ThemePalette.DarkTheme;
     private double?[] samples = [];
-    private string caption = "LATENCY TREND";
-    private string stats = "Waiting for samples…";
+    private string lastAdapterName = "";
+    private string caption = Strings.T("LATENCY TREND");
+    private string stats = Strings.T("Waiting for samples…");
     private readonly Font titleFont = new("Segoe UI Semibold", 8f);
     private readonly Font statsFont = new("Segoe UI", 8f);
 
@@ -658,11 +659,14 @@ internal sealed class LatencySparkline : Control
 
     internal void SetSamples(string adapterName, double?[] values)
     {
-        var nextCaption = string.IsNullOrWhiteSpace(adapterName) ? "LATENCY TREND" : $"LATENCY • {adapterName.ToUpperInvariant()}";
+        lastAdapterName = adapterName;
+        var nextCaption = string.IsNullOrWhiteSpace(adapterName)
+            ? Strings.T("LATENCY TREND")
+            : Strings.F("LATENCY • {0}", adapterName.ToUpperInvariant());
         var valid = values.Where(v => v.HasValue).Select(v => v!.Value).ToArray();
         var nextStats = valid.Length == 0
-            ? "Waiting for samples…"
-            : $"Min {valid.Min():0} ms  •  Avg {valid.Average():0} ms  •  Max {valid.Max():0} ms";
+            ? Strings.T("Waiting for samples…")
+            : Strings.F("Min {0} ms  •  Avg {1} ms  •  Max {2} ms", $"{valid.Min():0}", $"{valid.Average():0}", $"{valid.Max():0}");
         if (caption == nextCaption && stats == nextStats && samples.Length == values.Length &&
             samples.SequenceEqual(values)) return;
         caption = nextCaption;
@@ -670,6 +674,8 @@ internal sealed class LatencySparkline : Control
         samples = values;
         Invalidate();
     }
+
+    internal void RefreshLocalization() => SetSamples(lastAdapterName, samples);
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -917,7 +923,7 @@ internal sealed class HeroSummaryCard : Control
 {
     private ThemePalette palette = ThemePalette.DarkTheme;
     private string activeName = "—";
-    private string activeSubtitle = "Scanning network interfaces…";
+    private string activeSubtitle = Strings.T("Scanning network interfaces…");
     private string adapterKind = "Ethernet";
     private Color accent = ThemePalette.DarkTheme.Accent;
     private int? score;
@@ -1104,7 +1110,7 @@ internal sealed class HeroSummaryCard : Control
 internal sealed class SegmentedBar : Control
 {
     private ThemePalette palette = ThemePalette.DarkTheme;
-    private readonly string[] items;
+    private string[] items;
     private int selectedIndex;
     private float animatedIndex;
     private int hoveredIndex = -1;
@@ -1153,6 +1159,15 @@ internal sealed class SegmentedBar : Control
     internal void ApplyTheme(ThemePalette theme)
     {
         palette = theme;
+        RecalcSize();
+        Invalidate();
+    }
+
+    internal void SetLabels(params string[] labels)
+    {
+        if (labels is null || labels.Length == 0) return;
+        items = labels;
+        if (selectedIndex >= items.Length) selectedIndex = items.Length - 1;
         RecalcSize();
         Invalidate();
     }
@@ -1981,5 +1996,188 @@ internal sealed class UptimeTimelineBar : Control
             using var brush = new SolidBrush(color);
             g.FillPath(brush, path);
         }
+    }
+}
+
+internal sealed class FluentSlider : Control
+{
+    private ThemePalette palette = ThemePalette.DarkTheme;
+    private int minimum;
+    private int maximum = 100;
+    private int step = 1;
+    private int value = 70;
+    private string unitSuffix = "%";
+    private bool hovered;
+    private bool dragging;
+    private readonly Font valFont = new("Segoe UI Semibold", 8.75f);
+
+    internal event EventHandler? ValueChanged;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal int Minimum
+    {
+        get => minimum;
+        set { minimum = value; if (maximum < minimum) maximum = minimum; if (this.value < minimum) Value = minimum; Invalidate(); }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal int Maximum
+    {
+        get => maximum;
+        set { maximum = value; if (minimum > maximum) minimum = maximum; if (this.value > maximum) Value = maximum; Invalidate(); }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal int Step { get => step; set => step = Math.Max(1, value); }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal string UnitSuffix { get => unitSuffix; set { unitSuffix = value ?? ""; Invalidate(); } }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal int Value
+    {
+        get => value;
+        set
+        {
+            var lo = Math.Min(minimum, maximum);
+            var hi = Math.Max(minimum, maximum);
+            var clamped = Math.Clamp(value, lo, hi);
+            if (this.value == clamped) return;
+            this.value = clamped;
+            Invalidate();
+            ValueChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    internal FluentSlider()
+    {
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        Cursor = Cursors.Hand;
+        Size = new Size(176, 30);
+    }
+
+    internal void ApplyTheme(ThemePalette theme)
+    {
+        palette = theme;
+        BackColor = theme.Surface;
+        Height = ThemePalette.Scale(this, 30);
+        Invalidate();
+    }
+
+    private Rectangle TrackBounds
+    {
+        get
+        {
+            var labelW = ThemePalette.Scale(this, 44);
+            var padX = ThemePalette.Scale(this, 9);
+            var trackH = Math.Max(4, ThemePalette.Scale(this, 5));
+            var trackW = Math.Max(36, Width - labelW - padX * 2);
+            return new Rectangle(padX, (Height - trackH) / 2, trackW, trackH);
+        }
+    }
+
+    private void SetFromX(int mouseX)
+    {
+        if (!Enabled || maximum <= minimum) return;
+        var track = TrackBounds;
+        var ratio = Math.Clamp((double)(mouseX - track.Left) / Math.Max(1, track.Width), 0.0, 1.0);
+        var raw = minimum + ratio * (maximum - minimum);
+        var snapped = (int)Math.Round((raw - minimum) / step) * step + minimum;
+        Value = Math.Clamp(snapped, minimum, maximum);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        Focus();
+        if (e.Button == MouseButtons.Left && Enabled)
+        {
+            dragging = true;
+            SetFromX(e.X);
+        }
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (dragging && Enabled) SetFromX(e.X);
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (dragging) { dragging = false; Invalidate(); }
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (Enabled && e.Delta != 0)
+            Value = Math.Clamp(value + (e.Delta > 0 ? step : -step), minimum, maximum);
+        base.OnMouseWheel(e);
+    }
+
+    protected override bool IsInputKey(Keys keyData) =>
+        keyData is Keys.Left or Keys.Right or Keys.Up or Keys.Down || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (!Enabled) { base.OnKeyDown(e); return; }
+        if (e.KeyCode is Keys.Right or Keys.Up) { Value = Math.Clamp(value + step, minimum, maximum); e.Handled = true; }
+        else if (e.KeyCode is Keys.Left or Keys.Down) { Value = Math.Clamp(value - step, minimum, maximum); e.Handled = true; }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var clearBg = Parent is { BackColor.A: 255 } p ? p.BackColor : palette.Surface;
+        g.Clear(clearBg);
+
+        var track = TrackBounds;
+        using (var tp = UiDraw.RoundedRect(track, track.Height / 2))
+        using (var tb = new SolidBrush(palette.Border))
+            g.FillPath(tb, tp);
+
+        var ratio = maximum > minimum ? Math.Clamp((double)(value - minimum) / (maximum - minimum), 0.0, 1.0) : 0.0;
+        var fillW = (int)Math.Round(track.Width * ratio);
+        if (fillW > 0)
+        {
+            var fillRect = new Rectangle(track.X, track.Y, Math.Max(track.Height, fillW), track.Height);
+            using var fp = UiDraw.RoundedRect(fillRect, track.Height / 2);
+            using var fb = new SolidBrush(Enabled ? palette.Accent : palette.TextMuted);
+            g.FillPath(fb, fp);
+        }
+
+        var thumbDim = ThemePalette.Scale(this, dragging ? 15 : 13);
+        var thumbCx = track.Left + (int)Math.Round(track.Width * ratio);
+        var thumbCy = track.Top + track.Height / 2;
+        if (Enabled && (hovered || dragging))
+        {
+            var haloDim = thumbDim + ThemePalette.Scale(this, 8);
+            using var halo = new SolidBrush(Color.FromArgb(65, palette.AccentLight));
+            g.FillEllipse(halo, thumbCx - haloDim / 2, thumbCy - haloDim / 2, haloDim, haloDim);
+        }
+        using (var thumbBrush = new SolidBrush(Enabled ? Color.White : palette.SurfaceAlt))
+        using (var thumbPen = new Pen(Enabled ? palette.Accent : palette.Border, 2f))
+        {
+            var tr = new Rectangle(thumbCx - thumbDim / 2, thumbCy - thumbDim / 2, thumbDim, thumbDim);
+            g.FillEllipse(thumbBrush, tr);
+            g.DrawEllipse(thumbPen, tr);
+        }
+
+        var valRect = new Rectangle(track.Right + ThemePalette.Scale(this, 8), 0, Math.Max(30, Width - track.Right - ThemePalette.Scale(this, 10)), Height);
+        TextRenderer.DrawText(g, $"{value}{unitSuffix}", valFont, valRect, Enabled ? palette.TextPrimary : palette.TextMuted,
+            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) valFont.Dispose();
+        base.Dispose(disposing);
     }
 }

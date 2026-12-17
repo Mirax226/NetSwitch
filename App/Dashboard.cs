@@ -74,12 +74,19 @@ internal sealed class Dashboard : Form
     private readonly Font gridBoldFont = new("Segoe UI Semibold", 9.25f);
     private readonly Font gridSubFont = new("Segoe UI", 8f);
     private readonly Font badgeFont = new("Segoe UI Semibold", 8.25f);
+    private readonly Font noticeFont = new("Segoe UI", 8.5f);
 
+    private ToolStripMenuItem trayOpenPanel = null!;
+    private ToolStripMenuItem trayOpenMain = null!;
     private ToolStripMenuItem trayActive = null!;
     private ToolStripMenuItem traySwitchTo = null!;
     private ToolStripMenuItem trayNextBest = null!;
     private ToolStripMenuItem trayWidget = null!;
     private ToolStripMenuItem trayToggle = null!;
+    private ToolStripMenuItem trayDownloads = null!;
+    private ToolStripMenuItem trayDiagnostics = null!;
+    private ToolStripMenuItem trayRestore = null!;
+    private ToolStripMenuItem trayExit = null!;
     private readonly Dictionary<Mode, ToolStripMenuItem> trayModes = [];
     private readonly List<SwitchEvent> events;
     private readonly UsageHistoryStore usageStore;
@@ -101,6 +108,9 @@ internal sealed class Dashboard : Form
     private string? previousAdapterId;
     private string? lastAppliedLocationProfile;
     private bool wasAllOffline;
+    private bool lastActiveWasOnline;
+    private string? lastOnlineActiveId;
+    private DateTimeOffset lastDisconnectSoundAt = DateTimeOffset.MinValue;
     private DateTimeOffset lastPersistAt = DateTimeOffset.UtcNow;
     private DateTimeOffset lastAuxCheckAt = DateTimeOffset.MinValue;
     private DateTimeOffset lastCycleCompletedAt = DateTimeOffset.UtcNow;
@@ -129,6 +139,7 @@ internal sealed class Dashboard : Form
         monitor = new(windows);
         try { settings = soak is null ? Preferences.Validate(JsonFile.Read<Settings>(Preferences.Config) ?? new()) : new(); }
         catch (Exception error) { settings = new() { SpeedEnabled = false }; status = $"Settings could not be loaded. {error.Message}"; }
+        Strings.CurrentLanguage = settings.Language;
         try { events = soak is null ? JsonFile.Read<List<SwitchEvent>>(Preferences.History) ?? [] : []; }
         catch (Exception error) { events = []; status = $"History could not be loaded. {error.Message}"; }
         usageStore = new(soak is null ? SafeRead<DailyUsageEntry[]>(Preferences.UsageHistory) : null);
@@ -370,19 +381,7 @@ internal sealed class Dashboard : Form
             }
         };
 
-        gridMenu.Items.Add("Use Manually", null, (_, _) => Manual());
-        gridMenu.Items.Add("Switch to Next Best (Ctrl+N)", null, (_, _) => SwitchNextBest());
-        gridMenu.Items.Add("Run Speed Test Now", null, (_, _) => RunSpeedNow());
-        gridMenu.Items.Add("Check Public IP", null, (_, _) => CheckSelectedPublicIp());
-        gridMenu.Items.Add("Inspect & Diagnose", null, (_, _) => ShowDiagnostics(Selected()?.Adapter.Id));
-        gridMenu.Items.Add(new ToolStripSeparator());
-        gridMenu.Items.Add("Move Up in Priority", null, (_, _) => MovePriority(-1));
-        gridMenu.Items.Add("Move Down in Priority", null, (_, _) => MovePriority(1));
-        gridMenu.Items.Add(new ToolStripSeparator());
-        gridMenu.Items.Add("Rename…", null, (_, _) => Rename());
-        gridMenu.Items.Add("Set Data Cap (MB)…", null, (_, _) => SetDataCap());
-        gridMenu.Items.Add("Exclude / Include", null, (_, _) => ChangeAdapter(options => options with { Excluded = !options.Excluded }));
-        gridMenu.Items.Add("Toggle Speed Test", null, (_, _) => ChangeAdapter(options => options with { DisableSpeed = !options.DisableSpeed }));
+        RebuildGridMenu();
         grid.ContextMenuStrip = gridMenu;
 
         gridCard.Controls.Add(grid);
@@ -414,15 +413,17 @@ internal sealed class Dashboard : Form
         }
         bottomStrip.Controls.Add(leftActions, 0, 0);
 
-        notice.Font = new("Segoe UI", 8.5f);
+        notice.Font = noticeFont;
         notice.Margin = new(12, 0, 0, 0);
         bottomStrip.Controls.Add(notice, 1, 0);
         rootLayout.Controls.Add(bottomStrip, 0, 4);
 
         // Tray context menu (preserving WindowsTests contract: "Restore Original Settings" and last item "Exit")
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Open Quick Panel", null, (_, _) => EnsureFlyout().ShowNearTray());
-        menu.Items.Add("Open NetSwitch", null, (_, _) => { flyout?.HideImmediate(); Open(); });
+        trayOpenPanel = new ToolStripMenuItem("Open Quick Panel", null, (_, _) => EnsureFlyout().ShowNearTray());
+        trayOpenMain = new ToolStripMenuItem("Open NetSwitch", null, (_, _) => { flyout?.HideImmediate(); Open(); });
+        menu.Items.Add(trayOpenPanel);
+        menu.Items.Add(trayOpenMain);
         trayActive = new ToolStripMenuItem("Active Connection: —") { Enabled = false };
         menu.Items.Add(trayActive);
         traySwitchTo = new ToolStripMenuItem("Switch To");
@@ -442,10 +443,14 @@ internal sealed class Dashboard : Form
         menu.Items.Add(new ToolStripSeparator());
         trayToggle = new ToolStripMenuItem("Pause", null, (_, _) => TogglePause());
         menu.Items.Add(trayToggle);
-        menu.Items.Add("Download Manager", null, (_, _) => { Open(); ShowDownloads(); });
-        menu.Items.Add("Diagnostics", null, (_, _) => { Open(); ShowDiagnostics(Selected()?.Adapter.Id); });
-        menu.Items.Add("Restore Original Settings", null, (_, _) => Restore());
-        menu.Items.Add("Exit", null, (_, _) => Exit());
+        trayDownloads = new ToolStripMenuItem("Download Manager", null, (_, _) => { Open(); ShowDownloads(); });
+        trayDiagnostics = new ToolStripMenuItem("Diagnostics", null, (_, _) => { Open(); ShowDiagnostics(Selected()?.Adapter.Id); });
+        trayRestore = new ToolStripMenuItem("Restore Original Settings", null, (_, _) => Restore());
+        trayExit = new ToolStripMenuItem("Exit", null, (_, _) => Exit());
+        menu.Items.Add(trayDownloads);
+        menu.Items.Add(trayDiagnostics);
+        menu.Items.Add(trayRestore);
+        menu.Items.Add(trayExit);
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (_, args) =>
         {
@@ -573,7 +578,7 @@ internal sealed class Dashboard : Form
                     manualAlert = true;
                     lastManualAlert = manualId;
                     if (soak is null && !settings.QuietMode)
-                        tray.ShowBalloonTip(4500, "NetSwitch", "Windows is unable to use the selected manual connection.", ToolTipIcon.Warning);
+                        tray.ShowBalloonTip(4500, "NetSwitch", Strings.T("Windows is unable to use the selected manual connection.", settings.Language), ToolTipIcon.Warning);
                 }
                 if (!unhealthy) manualAlert = false;
             }
@@ -629,9 +634,14 @@ internal sealed class Dashboard : Form
             status = $"Switched to {name} ({reason}).";
             Log(name, outcome);
             if (notify && soak is null && !settings.QuietMode)
-                tray.ShowBalloonTip(3500, "NetSwitch", $"Switched to {name} ({reason})", ToolTipIcon.Info);
+                tray.ShowBalloonTip(3500, "NetSwitch", $"{Strings.F("Switched to {0}", name)} ({Strings.T(reason)})", ToolTipIcon.Info);
             if (soak is null && !settings.QuietMode && settings.SoundAlertsEnabled)
-                SoundCue.PlaySwitch();
+            {
+                if (reason.Contains("Offline", StringComparison.OrdinalIgnoreCase) || reason.Contains("disconnected", StringComparison.OrdinalIgnoreCase))
+                    TryPlayDisconnectSound();
+                else
+                    SoundCue.PlaySwitch(settings.SoundVolumePercent);
+            }
             if (soak is null && settings.SwitchHooksEnabled && !string.IsNullOrWhiteSpace(settings.SwitchHookCommand))
                 SwitchHookRunner.RunAsync(settings.SwitchHookCommand, name, prevName, reason, Options(id).DataCapMb is > 0);
             if (soak is null && !settings.QuietMode && settings.SwitchUndoToastEnabled &&
@@ -640,6 +650,8 @@ internal sealed class Dashboard : Form
                 var undoTarget = previousAdapterId;
                 switchToast ??= new SwitchToast(() => _ = UndoLastSwitch(undoTarget));
                 switchToast.ApplyTheme(palette);
+                var avoid = downloadSuggestToast is { IsDisposed: false, Visible: true } ? downloadSuggestToast.Bounds : (Rectangle?)null;
+                switchToast.ConfigureLayout(settings, avoid, OnPopupDragged);
                 switchToast.ShowSwitch(name, reason, settings.SwitchUndoSeconds, () => _ = UndoLastSwitch(undoTarget));
             }
             if (snapshot is not null) snapshot = snapshot with { Active = id };
@@ -677,8 +689,8 @@ internal sealed class Dashboard : Form
         var selectedId = Selected()?.Adapter.Id;
         var top = grid.FirstDisplayedScrollingRowIndex;
 
-        grid.EmptyMessage = paused ? "Monitoring paused — click Resume to continue."
-            : "No physical network adapters detected.";
+        grid.EmptyMessage = Strings.T(paused ? "Monitoring paused — click Resume to continue."
+            : "No physical network adapters detected.", settings.Language);
 
         grid.SuspendLayout();
         var sameOrder = grid.RowCount == snapshot.Networks.Length &&
@@ -711,15 +723,16 @@ internal sealed class Dashboard : Form
             var trafficCell = item.Traffic is { } tr
                 ? $"↓ {TrafficFormat.Rate(tr.RxBytesPerSec)} · ↑ {TrafficFormat.Rate(tr.TxBytesPerSec)}"
                 : "—";
+            var lang = settings.Language;
             var row = grid.Rows[index];
             row.Cells[0].Value = DisplayName(adapter);
-            row.Cells[1].Value = ShortKind(adapter.Kind);
+            row.Cells[1].Value = Strings.T(ShortKind(adapter.Kind), lang);
             row.Cells[2].Value = health;
             row.Cells[3].Value = quality?.State.Score?.ToString() ?? "—";
             row.Cells[4].Value = Metric(quality?.Latency, "ms");
             row.Cells[5].Value = Metric(quality?.Loss, "%");
             row.Cells[6].Value = Metric(quality?.Jitter, "ms");
-            row.Cells[7].Value = speedDisabled ? "Off" : Metric(quality?.Mbps, "Mb/s");
+            row.Cells[7].Value = speedDisabled ? Strings.T("Off", lang) : Metric(quality?.Mbps, "Mb/s");
             row.Cells[8].Value = trafficCell;
             row.Cells[9].Value = index + 1;
             row.Cells[10].Value = route;
@@ -758,13 +771,13 @@ internal sealed class Dashboard : Form
 
         if (snapshot is null)
         {
-            traySwitchTo.DropDownItems.Add(new ToolStripMenuItem("Waiting for scan…") { Enabled = false });
+            traySwitchTo.DropDownItems.Add(new ToolStripMenuItem(Strings.T("Waiting for scan…", settings.Language)) { Enabled = false });
             ThemePalette.StyleItems(traySwitchTo.DropDownItems, palette);
             return;
         }
         if (eligible.Length == 0)
         {
-            traySwitchTo.DropDownItems.Add(new ToolStripMenuItem("No eligible connections") { Enabled = false });
+            traySwitchTo.DropDownItems.Add(new ToolStripMenuItem(Strings.T("No eligible connections", settings.Language)) { Enabled = false });
             ThemePalette.StyleItems(traySwitchTo.DropDownItems, palette);
             return;
         }
@@ -820,26 +833,28 @@ internal sealed class Dashboard : Form
 
     private void DrawSummary()
     {
+        var lang = settings.Language;
         var active = snapshot?.Networks.FirstOrDefault(item => item.Adapter.Id == snapshot.Active);
         var quality = paused ? null : active?.Quality;
         var name = active is null ? "—" : DisplayName(active.Adapter);
         var displayActiveName = name;
         if (snapshot?.Overlay == true)
             displayActiveName = snapshot.OverlayManaged
-                ? (active is null ? "Proxy/TUN overlay" : $"{name} (Proxy/TUN)")
-                : (active is null ? "Unmanaged route" : $"{name} / unmanaged");
+                ? (active is null ? Strings.T("Proxy/TUN overlay", lang) : Strings.FL("{0} (Proxy/TUN)", lang, name))
+                : (active is null ? Strings.T("Unmanaged route", lang) : Strings.FL("{0} / unmanaged", lang, name));
 
-        var healthText = paused ? "Paused" : quality?.Status.ToString() ?? "Unknown";
+        var healthKey = paused ? "Paused" : quality?.Status.ToString() ?? "Unknown";
+        var healthText = Strings.T(healthKey, lang);
         var healthColor = HealthColor(quality?.Status, paused);
         var activeSubtitle = active is null
-            ? ModeName(settings.Mode)
-            : $"{ShortKind(active.Adapter.Kind)}  •  {healthText}  •  {ModeName(settings.Mode)}";
+            ? Strings.T(ModeName(settings.Mode), lang)
+            : $"{Strings.T(ShortKind(active.Adapter.Kind), lang)}  •  {healthText}  •  {Strings.T(ModeName(settings.Mode), lang)}";
         var score = quality?.State.Score;
         var activeSpeedOff = active is not null && (!settings.SpeedEnabled || Options(active.Adapter.Id).DisableSpeed);
         var trafficVal = active?.Traffic is { } activeTr ? $"↓ {TrafficFormat.Rate(activeTr.RxBytesPerSec)}" : "—";
         var trafficSub = active?.Traffic is { } activeTr2
             ? $"↑ {TrafficFormat.Rate(activeTr2.TxBytesPerSec)}  •  {TrafficFormat.Volume(activeTr2.SessionTotalBytes)}"
-            : "Session 0 KB";
+            : Strings.T("Session 0 KB", lang);
 
         heroCard.SetData(
             name,
@@ -848,14 +863,13 @@ internal sealed class Dashboard : Form
             healthColor,
             score,
             [
-                ("LATENCY", Metric(quality?.Latency, "ms"), $"Jitter {Metric(quality?.Jitter, "ms")}  •  DNS {ShortBool(quality?.Dns)}", palette.Accent),
-                ("PROBE LOSS", Metric(quality?.Loss, "%"), $"HTTPS {ShortBool(quality?.Https)}", palette.Success),
-                ("SPEED", activeSpeedOff ? "Off" : Metric(quality?.Mbps, "Mb/s"), activeSpeedOff ? "Disabled" : "Periodic check", palette.Accent),
-                ("TRAFFIC", trafficVal, trafficSub, palette.Info)
+                (Strings.T("LATENCY", lang), Metric(quality?.Latency, "ms"), Strings.FL("Jitter {0}  •  DNS {1}", lang, Metric(quality?.Jitter, "ms"), ShortBool(quality?.Dns)), palette.Accent),
+                (Strings.T("PROBE LOSS", lang), Metric(quality?.Loss, "%"), Strings.FL("HTTPS {0}", lang, ShortBool(quality?.Https)), palette.Success),
+                (Strings.T("SPEED", lang), activeSpeedOff ? Strings.T("Off", lang) : Metric(quality?.Mbps, "Mb/s"), Strings.T(activeSpeedOff ? "Disabled" : "Periodic check", lang), palette.Accent),
+                (Strings.T("TRAFFIC", lang), trafficVal, trafficSub, palette.Info)
             ]);
 
         // Header status pills
-        var lang = settings.Language;
         if (paused) statePill.SetState(Strings.T("Paused", lang), palette.TextSecondary, palette.SurfaceAlt, pulse: false);
         else if (routing.RecoveryPending && !armed) statePill.SetState(Strings.T("Recovery Pending", lang), palette.Warning, palette.WarningSoft, pulse: true);
         else if (armed) statePill.SetState(Strings.T("Switching Active", lang), palette.Success, palette.SuccessSoft, pulse: true);
@@ -864,8 +878,8 @@ internal sealed class Dashboard : Form
         if (snapshot?.Overlay == true)
         {
             overlayPill.Visible = true;
-            if (snapshot.OverlayManaged) overlayPill.SetState("Proxy/TUN Managed", palette.Info, palette.InfoSoft);
-            else overlayPill.SetState("Unmanaged Overlay", palette.Warning, palette.WarningSoft);
+            if (snapshot.OverlayManaged) overlayPill.SetState(Strings.T("Proxy/TUN Managed", lang), palette.Info, palette.InfoSoft);
+            else overlayPill.SetState(Strings.T("Unmanaged Overlay", lang), palette.Warning, palette.WarningSoft);
         }
         else overlayPill.Visible = false;
 
@@ -897,44 +911,57 @@ internal sealed class Dashboard : Form
         var proxyDownWhilePhysicalOk = settings.ProxyHealthCheckEnabled && snapshot?.Overlay == true &&
             proxyHealth is { Reachable: false } && active?.Quality?.Https == true;
 
-        // Contextual Alert Banner
+        // Contextual Alert Banner & Disconnect Sound Detection
         var managedTested = snapshot?.Networks.Where(n => n.Adapter.Eligible && !Excluded(n.Adapter.Id) && n.Quality is not null).ToArray() ?? [];
         var allOfflineNow = !paused && managedTested.Length > 0 && managedTested.All(n => n.Quality!.Status == Health.Offline);
-        if (allOfflineNow && !wasAllOffline && soak is null && !settings.QuietMode && settings.SoundAlertsEnabled)
-            SoundCue.PlayAlert();
+        var activeOnlineNow = !paused && active is not null && active.Adapter.Up && active.Quality is not null && active.Quality.Status != Health.Offline;
+        var activeDropped = !paused && lastActiveWasOnline && lastOnlineActiveId is not null &&
+            (active is null || !active.Adapter.Up || active.Quality?.Status == Health.Offline ||
+             (active.Adapter.Id == lastOnlineActiveId && !activeOnlineNow));
+        if ((allOfflineNow && !wasAllOffline) || activeDropped)
+            TryPlayDisconnectSound();
         wasAllOffline = allOfflineNow;
+        if (activeOnlineNow && active is not null)
+        {
+            lastActiveWasOnline = true;
+            lastOnlineActiveId = active.Adapter.Id;
+        }
+        else if (activeDropped || allOfflineNow)
+        {
+            lastActiveWasOnline = false;
+        }
 
         if (routing.RecoveryPending && !armed)
-            alertBanner.ShowAlert(AlertSeverity.Danger, "Saved Windows routing metrics are pending recovery from a previous session.", "Restore Now", Restore);
+            alertBanner.ShowAlert(AlertSeverity.Danger, Strings.T("Saved Windows routing metrics are pending recovery from a previous session.", lang), Strings.T("Restore Now", lang), Restore);
         else if (allOfflineNow)
-            alertBanner.ShowAlert(AlertSeverity.Danger, "All eligible physical connections are currently offline.", "Diagnostics", () => ShowDiagnostics(Selected()?.Adapter.Id));
+            alertBanner.ShowAlert(AlertSeverity.Danger, Strings.T("All eligible physical connections are currently offline.", lang), Strings.T("Diagnostics", lang), () => ShowDiagnostics(Selected()?.Adapter.Id));
         else if (portalMatch is not null && portalResults.TryGetValue(portalMatch.Adapter.Id, out var portalInfo))
-            alertBanner.ShowAlert(AlertSeverity.Warning, $"Captive portal sign-in required on {DisplayName(portalMatch.Adapter)}.", "Open Login", () =>
+            alertBanner.ShowAlert(AlertSeverity.Warning, Strings.FL("Captive portal sign-in required on {0}.", lang, DisplayName(portalMatch.Adapter)), Strings.T("Open Login", lang), () =>
             {
                 try { Process.Start(new ProcessStartInfo(portalInfo.LoginUrl ?? "http://www.msftconnecttest.com/redirect") { UseShellExecute = true })?.Dispose(); } catch { }
             });
         else if (proxyDownWhilePhysicalOk)
-            alertBanner.ShowAlert(AlertSeverity.Warning, $"Physical internet ({name}) is healthy, but System / Proxy egress is unreachable ({proxyHealth!.Detail}).", "Insights", ShowInsights);
+            alertBanner.ShowAlert(AlertSeverity.Warning, Strings.FL("Physical internet ({0}) is healthy, but System / Proxy egress is unreachable ({1}).", lang, name, proxyHealth!.Detail), Strings.T("Insights", lang), ShowInsights);
         else if (snapshot is { Overlay: true, OverlayManaged: false })
-            alertBanner.ShowAlert(AlertSeverity.Warning, "An unmanaged VPN or overlay route has precedence. Switching is paused until resolved.", "Diagnostics", () => ShowDiagnostics(Selected()?.Adapter.Id));
+            alertBanner.ShowAlert(AlertSeverity.Warning, Strings.T("An unmanaged VPN or overlay route has precedence. Switching is paused until resolved.", lang), Strings.T("Diagnostics", lang), () => ShowDiagnostics(Selected()?.Adapter.Id));
         else if (capAlert is { } ca)
             alertBanner.ShowAlert(ca.Status.State == DataCapState.Exceeded ? AlertSeverity.Danger : AlertSeverity.Warning,
-                $"{DisplayName(ca.Item.Adapter)}: {ca.Status.UsedMb:0.#} / {ca.Status.CapMb:0.#} MB used ({ca.Status.PercentUsed:0}%).",
-                "Next Best", SwitchNextBest);
+                Strings.FL("{0}: {1} / {2} MB used ({3}%).", lang, DisplayName(ca.Item.Adapter), $"{ca.Status.UsedMb:0.#}", $"{ca.Status.CapMb:0.#}", $"{ca.Status.PercentUsed:0}"),
+                Strings.T("Next Best", lang), SwitchNextBest);
         else
             alertBanner.Clear();
 
         var last = lastSwitch?.ToLocalTime().ToString("HH:mm:ss") ?? "—";
-        var check = paused ? "Paused" : cycle is { IsCompleted: false } ? "Probing…" :
-            $"Next check {Math.Max(0, (int)Math.Ceiling((next - DateTimeOffset.UtcNow).TotalSeconds))} s";
+        var check = paused ? Strings.T("Paused", lang) : cycle is { IsCompleted: false } ? Strings.T("Probing…", lang) :
+            Strings.FL("Next check {0} s", lang, Math.Max(0, (int)Math.Ceiling((next - DateTimeOffset.UtcNow).TotalSeconds)));
         var lead = !string.IsNullOrWhiteSpace(status) ? status
             : !string.IsNullOrWhiteSpace(snapshot?.RouteStatus) ? snapshot.RouteStatus
-            : paused ? "Monitoring paused"
-            : armed ? "Switching active" : "Monitoring only";
-        var footerLine = $"{lead}  •  Last switch {last}  •  {check}";
+            : paused ? Strings.T("Monitoring paused", lang)
+            : armed ? Strings.T("Switching active", lang) : Strings.T("Monitoring only", lang);
+        var footerLine = Strings.FL("{0}  •  Last switch {1}  •  {2}", lang, lead, last, check);
         if (notice.Text != footerLine) notice.Text = footerLine;
 
-        var trayLine = $"Active Connection: {displayActiveName}";
+        var trayLine = Strings.FL("Active Connection: {0}", lang, displayActiveName);
         if (trayActive.Text != trayLine) trayActive.Text = trayLine;
         var key = paused || !rendered ? "Off" :
             quality?.Status is Health.Excellent or Health.Good ? "Healthy" :
@@ -1039,8 +1066,8 @@ internal sealed class Dashboard : Form
         if (e.ColumnIndex == 2)
         {
             FillRowBg();
-            var label = e.FormattedValue?.ToString() ?? "Unknown";
-            var (fill, fg) = label switch
+            var healthKey = e.FormattedValue?.ToString() ?? "Unknown";
+            var (fill, fg) = healthKey switch
             {
                 "Excellent" or "Good" => (palette.SuccessSoft, palette.Success),
                 "Fair" or "Recovering" => (palette.WarningSoft, palette.Warning),
@@ -1048,7 +1075,7 @@ internal sealed class Dashboard : Form
                 "Checking" => (palette.AccentSoft, palette.Accent),
                 _ => (palette.SurfaceAlt, palette.TextSecondary)
             };
-            UiDraw.DrawBadge(e.Graphics!, e.CellBounds, label, badgeFont, fill, fg);
+            UiDraw.DrawBadge(e.Graphics!, e.CellBounds, Strings.T(healthKey, settings.Language), badgeFont, fill, fg);
             e.Handled = true;
             return;
         }
@@ -1088,15 +1115,15 @@ internal sealed class Dashboard : Form
         if (e.ColumnIndex == 10)
         {
             FillRowBg();
-            var label = e.FormattedValue?.ToString() ?? "Standby";
-            var (fill, fg) = label switch
+            var routeKey = e.FormattedValue?.ToString() ?? "Standby";
+            var (fill, fg) = routeKey switch
             {
                 "Active" => (palette.Accent, Color.White),
                 "Preferred" => (palette.AccentSoft, palette.Accent),
                 "Offline" => (palette.DangerSoft, palette.Danger),
                 _ => (palette.SurfaceAlt, palette.TextSecondary)
             };
-            UiDraw.DrawBadge(e.Graphics!, e.CellBounds, label, badgeFont, fill, fg);
+            UiDraw.DrawBadge(e.Graphics!, e.CellBounds, Strings.T(routeKey, settings.Language), badgeFont, fill, fg);
             e.Handled = true;
             return;
         }
@@ -1116,7 +1143,7 @@ internal sealed class Dashboard : Form
         _ => kind
     };
     private static string Metric(double? value, string unit) => value.HasValue ? $"{value:0.#} {unit}" : "—";
-    private static string ShortBool(bool? value) => value == true ? "OK" : value == false ? "Fail" : "—";
+    private static string ShortBool(bool? value) => value == true ? Strings.T("OK") : value == false ? Strings.T("Fail") : "—";
     private static string ModeName(Mode mode) => mode == Mode.SmartAuto ? "Smart Auto" : mode.ToString();
     private string DisplayName(Adapter adapter) => Options(adapter.Id).Alias is { Length: > 0 } alias
         ? alias : adapter.NetworkName ?? adapter.Name;
@@ -1154,7 +1181,7 @@ internal sealed class Dashboard : Form
     {
         if (Selected() is not { } item) return;
         var current = Options(item.Adapter.Id).DataCapMb;
-        var answer = PromptText($"Session Data Cap (MB) for {DisplayName(item.Adapter)} — leave empty or 0 for unlimited",
+        var answer = PromptText(Strings.FL("Session Data Cap (MB) for {0} — leave empty or 0 for unlimited", settings.Language, DisplayName(item.Adapter)),
             current is > 0 ? current.Value.ToString("0.#") : "");
         if (answer is null) return;
         var trimmed = answer.Trim();
@@ -1246,7 +1273,7 @@ internal sealed class Dashboard : Form
     private void Rename()
     {
         if (Selected() is not { } item) return;
-        var alias = PromptText("Rename Connection", DisplayName(item.Adapter));
+        var alias = PromptText(Strings.T("Rename Connection", settings.Language), DisplayName(item.Adapter));
         if (alias is not null) ChangeAdapter(options => options with { Alias = alias.Trim() });
     }
 
@@ -1391,7 +1418,7 @@ internal sealed class Dashboard : Form
         {
             if (busy) return;
             paused = !paused;
-            trayToggle.Text = paused ? "Resume" : "Pause";
+            trayToggle.Text = Strings.T(paused ? "Resume" : "Pause", settings.Language);
             UpdateControlsState();
             await ResetMonitoring();
         }
@@ -1446,7 +1473,7 @@ internal sealed class Dashboard : Form
         try
         {
             routing.Restore();
-            status = "Windows routing settings restored. Switching is disabled.";
+            status = Strings.T("Windows routing settings restored. Switching is disabled.", settings.Language);
             return true;
         }
         catch (Exception error)
@@ -1486,6 +1513,7 @@ internal sealed class Dashboard : Form
             var prevTrayStyle = settings.TrayIconStyle;
             JsonFile.Write(Preferences.Config, updated);
             settings = updated;
+            Strings.CurrentLanguage = settings.Language;
             SetMode(settings.Mode, save: false);
             if (updated.TrayIconStyle != prevTrayStyle) RebuildTrayIcons();
             ApplyLocalization();
@@ -1495,7 +1523,7 @@ internal sealed class Dashboard : Form
             miniWidget?.ConfigureBehavior(settings.MiniWidgetEdgeSnap, settings.MiniWidgetHideFullscreen);
             Theme();
             await ResetMonitoring();
-            status = "Settings saved.";
+            status = Strings.T("Settings saved.", settings.Language);
             if (dialog.StartWithWindows != startup) Preferences.Startup = dialog.StartWithWindows;
             if (updated.ElevatedStartupTask != prevElevated)
             {
@@ -1527,10 +1555,10 @@ internal sealed class Dashboard : Form
             BackColor = palette.SurfaceAlt, ForeColor = palette.TextPrimary, BorderStyle = BorderStyle.FixedSingle
         };
         var commands = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new(0, 6, 0, 0) };
-        var cancel = new RoundedButton { Text = "Cancel", DialogResult = DialogResult.Cancel };
+        var cancel = new RoundedButton { Text = Strings.T("Cancel", settings.Language), DialogResult = DialogResult.Cancel };
         cancel.ApplyTheme(palette);
         cancel.Margin = new(8, 0, 0, 0);
-        var ok = new RoundedButton { Text = "Save", DialogResult = DialogResult.OK, Variant = ButtonVariant.Primary };
+        var ok = new RoundedButton { Text = Strings.T("Save", settings.Language), DialogResult = DialogResult.OK, Variant = ButtonVariant.Primary };
         ok.ApplyTheme(palette);
         commands.Controls.AddRange([cancel, ok]);
         panel.Controls.Add(input);
@@ -1597,6 +1625,7 @@ internal sealed class Dashboard : Form
         if (miniWidget is { IsDisposed: false }) miniWidget.ApplyTheme(palette);
         if (switchToast is { IsDisposed: false }) switchToast.ApplyTheme(palette);
         if (downloadSuggestToast is { IsDisposed: false }) downloadSuggestToast.ApplyTheme(palette);
+        if (downloadDialog is { IsDisposed: false }) downloadDialog.ApplyThemeAndLanguage(palette, settings.DeepCopy());
         downloadsButton.Visible = settings.MultiWanDownloaderEnabled;
         ApplyLocalization();
 
@@ -1620,9 +1649,48 @@ internal sealed class Dashboard : Form
         foreach (var old in previous.Values) old.Dispose();
     }
 
+    private void TryPlayDisconnectSound()
+    {
+        if (soak is not null || settings.QuietMode || !settings.SoundAlertsEnabled) return;
+        var now = DateTimeOffset.UtcNow;
+        if ((now - lastDisconnectSoundAt).TotalSeconds < 3) return;
+        lastDisconnectSoundAt = now;
+        SoundCue.PlayDisconnect(settings.DisconnectSound, settings.SoundVolumePercent, settings.DisconnectSoundPath);
+    }
+
+    private void OnPopupDragged(Point movedTo)
+    {
+        settings.PopupPosition = "Custom";
+        settings.PopupCustomX = movedTo.X;
+        settings.PopupCustomY = movedTo.Y;
+        Save();
+    }
+
+    private void RebuildGridMenu()
+    {
+        var lang = settings.Language;
+        foreach (var old in gridMenu.Items.Cast<ToolStripItem>().ToArray()) old.Dispose();
+        gridMenu.Items.Clear();
+        gridMenu.Items.Add(Strings.T("Use Manually", lang), null, (_, _) => Manual());
+        gridMenu.Items.Add(Strings.T("Switch to Next Best (Ctrl+N)", lang), null, (_, _) => SwitchNextBest());
+        gridMenu.Items.Add(Strings.T("Run Speed Test Now", lang), null, (_, _) => RunSpeedNow());
+        gridMenu.Items.Add(Strings.T("Check Public IP", lang), null, (_, _) => CheckSelectedPublicIp());
+        gridMenu.Items.Add(Strings.T("Inspect & Diagnose", lang), null, (_, _) => ShowDiagnostics(Selected()?.Adapter.Id));
+        gridMenu.Items.Add(new ToolStripSeparator());
+        gridMenu.Items.Add(Strings.T("Move Up in Priority", lang), null, (_, _) => MovePriority(-1));
+        gridMenu.Items.Add(Strings.T("Move Down in Priority", lang), null, (_, _) => MovePriority(1));
+        gridMenu.Items.Add(new ToolStripSeparator());
+        gridMenu.Items.Add(Strings.T("Rename…", lang), null, (_, _) => Rename());
+        gridMenu.Items.Add(Strings.T("Set Data Cap (MB)…", lang), null, (_, _) => SetDataCap());
+        gridMenu.Items.Add(Strings.T("Exclude / Include", lang), null, (_, _) => ChangeAdapter(options => options with { Excluded = !options.Excluded }));
+        gridMenu.Items.Add(Strings.T("Toggle Speed Test", lang), null, (_, _) => ChangeAdapter(options => options with { DisableSpeed = !options.DisableSpeed }));
+        ThemePalette.StyleMenu(gridMenu, palette);
+    }
+
     private void ApplyLocalization()
     {
         var lang = settings.Language;
+        Strings.CurrentLanguage = lang;
         settingsButton.Text = Strings.T("Settings", lang);
         restoreButton.Text = Strings.T("Restore", lang);
         armButton.Text = Strings.T("Enable Switching", lang);
@@ -1635,6 +1703,51 @@ internal sealed class Dashboard : Form
         manualButton.Text = Strings.T("Use Manually", lang);
         inspectButton.Text = Strings.T("Inspect", lang);
         moreButton.Text = Strings.T("More ▾", lang);
+
+        modeBar.SetLabels(Strings.T("Smart Auto", lang), Strings.T("Priority", lang), Strings.T("Manual", lang));
+        foreach (DataGridViewColumn col in grid.Columns)
+            col.HeaderText = Strings.T(col.Name, lang);
+        grid.EmptyMessage = Strings.T(paused ? "Monitoring paused — click Resume to continue."
+            : snapshot is null ? "Scanning physical network interfaces…"
+            : "No physical network adapters detected.", lang);
+
+        RebuildGridMenu();
+
+        trayOpenPanel.Text = Strings.T("Open Quick Panel", lang);
+        trayOpenMain.Text = Strings.T("Open NetSwitch", lang);
+        traySwitchTo.Text = Strings.T("Switch To", lang);
+        trayNextBest.Text = Strings.T("Switch to Next Best", lang);
+        trayWidget.Text = Strings.T("Floating Mini Widget", lang);
+        foreach (var (mode, item) in trayModes)
+            item.Text = Strings.T(ModeName(mode), lang);
+        trayToggle.Text = Strings.T(paused ? "Resume" : "Pause", lang);
+        trayDownloads.Text = Strings.T("Download Manager", lang);
+        trayDiagnostics.Text = Strings.T("Diagnostics", lang);
+        trayRestore.Text = Strings.T("Restore Original Settings", lang);
+        trayExit.Text = Strings.T("Exit", lang);
+
+        tips.SetToolTip(checkNowButton, Strings.T("Run an immediate probe cycle now (F5)", lang));
+        tips.SetToolTip(toggle, Strings.T("Pause or resume background connection monitoring", lang));
+        tips.SetToolTip(widgetButton, Strings.T("Toggle compact floating mini widget (Ctrl+M)", lang));
+        tips.SetToolTip(downloadsButton, Strings.T("Multi-WAN Download Manager — combine all connections for faster downloads (Ctrl+J)", lang));
+        tips.SetToolTip(insightsButton, Strings.T("App usage reports, 24h uptime, DNS benchmark, bufferbloat & quality optimizer (Ctrl+I)", lang));
+        tips.SetToolTip(diagnosticsButton, Strings.T("Inspect live probes, routes, and recommendations (Ctrl+D)", lang));
+        tips.SetToolTip(historyButton, Strings.T("View switch history and reasons (Ctrl+H)", lang));
+        tips.SetToolTip(settingsButton, Strings.T("Configure presets, thresholds, and appearance (Ctrl+,)", lang));
+        tips.SetToolTip(armButton, Strings.T("Approve Administrator access to let NetSwitch manage Windows routing metrics", lang));
+        tips.SetToolTip(restoreButton, Strings.T("Restore original Windows route & interface metrics and disable switching", lang));
+        tips.SetToolTip(moveUpButton, Strings.T("Move selected connection higher in Priority order (Alt+Up)", lang));
+        tips.SetToolTip(moveDownButton, Strings.T("Move selected connection lower in Priority order (Alt+Down)", lang));
+        tips.SetToolTip(manualButton, Strings.T("Switch immediately to this connection (requires Switching enabled)", lang));
+        tips.SetToolTip(inspectButton, Strings.T("Inspect live probes and diagnostics for the selected connection", lang));
+        tips.SetToolTip(moreButton, Strings.T("Speed test, public IP check, data cap, rename, exclude, and more", lang));
+
+        sparkline.RefreshLocalization();
+        lastTrayMenuSignature = "";
+        RebuildTraySwitchMenu();
+        if (flyout is { IsDisposed: false }) flyout.ApplyLocalization();
+        if (miniWidget is { IsDisposed: false }) miniWidget.ApplyLocalization();
+        if (snapshot is not null) Render();
     }
 
     private void SyncGlobalHotkey()
@@ -1667,7 +1780,10 @@ internal sealed class Dashboard : Form
                     () => snapshot?.Networks.Select(n => n.Adapter).ToArray() ?? [],
                     DisplayName,
                     settings.DeepCopy(),
-                    IsDark());
+                    IsDark())
+                {
+                    OnSlowModeChanged = enabled => { settings.DownloadSlowMode = enabled; Save(); }
+                };
                 downloadDialog.Show(this);
             }
             else
@@ -1693,6 +1809,8 @@ internal sealed class Dashboard : Form
 
         downloadSuggestToast ??= new DownloadSuggestToast();
         downloadSuggestToast.ApplyTheme(palette);
+        var avoid = switchToast is { IsDisposed: false, Visible: true } ? switchToast.Bounds : (Rectangle?)null;
+        downloadSuggestToast.ConfigureLayout(settings, avoid, OnPopupDragged);
         downloadSuggestToast.ShowSuggestion(
             suggestion,
             eligible.Length,
@@ -1713,7 +1831,7 @@ internal sealed class Dashboard : Form
     {
         settings.QuietMode = !settings.QuietMode;
         Save();
-        status = settings.QuietMode ? "Quiet Mode enabled — notifications & sounds silenced." : "Quiet Mode disabled.";
+        status = Strings.T(settings.QuietMode ? "Quiet Mode enabled — notifications & sounds silenced." : "Quiet Mode disabled.", settings.Language);
         DrawSummary();
     }
 
@@ -1953,8 +2071,8 @@ internal sealed class Dashboard : Form
     private void Open()
     {
         Show();
-        WindowState = FormWindowState.Normal;
-        Bounds = ThemePalette.ClampToScreen(Bounds);
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        if (WindowState != FormWindowState.Maximized) Bounds = ThemePalette.ClampToScreen(Bounds);
         Activate();
     }
 
@@ -2030,6 +2148,7 @@ internal sealed class Dashboard : Form
         gridBoldFont.Dispose();
         gridSubFont.Dispose();
         badgeFont.Dispose();
+        noticeFont.Dispose();
         base.OnFormClosing(e);
     }
 }

@@ -5,37 +5,51 @@ namespace NetSwitch;
 internal sealed class SettingsDialog : Form
 {
     private readonly ThemePalette palette;
+    private readonly string uiLang;
     private Settings choices;
     private readonly List<ProbeTarget> targetList;
+    private int? stagedPopupX;
+    private int? stagedPopupY;
+    private bool syncingPopupScale;
+    private SwitchToast? previewToast;
 
-    private readonly ToggleSwitch startupSwitch = new() { Text = "Start NetSwitch with Windows" };
-    private readonly ToggleSwitch elevatedStartupSwitch = new() { Text = "Seamless Administrator startup task (no UAC prompt on login)" };
-    private readonly ToggleSwitch notifySwitch = new() { Text = "Show desktop notification on automatic switch" };
-    private readonly ToggleSwitch flClashSwitch = new() { Text = "FlClash / Proxy TUN compatibility (manage InterfaceMetric)" };
-    private readonly ToggleSwitch speedEnabledSwitch = new() { Text = "Enable periodic download speed tests" };
+    private string T(string key) => Strings.T(key, uiLang);
+    private string F(string key, params object[] args) => Strings.FL(key, uiLang, args);
+
+    private readonly ToggleSwitch startupSwitch = new();
+    private readonly ToggleSwitch elevatedStartupSwitch = new();
+    private readonly ToggleSwitch notifySwitch = new();
+    private readonly ToggleSwitch flClashSwitch = new();
+    private readonly ToggleSwitch speedEnabledSwitch = new();
     private readonly SegmentedBar themeBar = new("Follow System", "Dark", "Light");
     private readonly SegmentedBar langBar = new("English", "فارسی");
     private readonly SegmentedBar trayStyleBar = new("Brand + Dot", "Status Color");
 
     // Feature & Automation toggles (all default ON)
-    private readonly ToggleSwitch gatewayCheckSwitch = new() { Text = "Gateway vs ISP separation (ping local router)" };
-    private readonly ToggleSwitch captivePortalSwitch = new() { Text = "Captive Portal detection (hotel / cafe login pages)" };
-    private readonly ToggleSwitch proxyHealthSwitch = new() { Text = "Proxy / TUN egress health monitoring" };
-    private readonly ToggleSwitch autoDnsFailoverSwitch = new() { Text = "Smart Auto-DNS failover when DNS times out" };
-    private readonly ToggleSwitch undoToastSwitch = new() { Text = "Interactive Undo Switch toast after switching" };
-    private readonly ToggleSwitch soundAlertsSwitch = new() { Text = "Subtle audio chimes on switch or outage" };
-    private readonly ToggleSwitch persistentTrafficSwitch = new() { Text = "Persistent daily & monthly traffic history" };
-    private readonly ToggleSwitch appUsageSwitch = new() { Text = "Per-application traffic usage tracking & reports" };
-    private readonly ToggleSwitch spikeAlertSwitch = new() { Text = "Background app traffic spike alerts" };
-    private readonly ToggleSwitch uptimeHistorySwitch = new() { Text = "24-hour uptime percentage & outage timeline" };
-    private readonly ToggleSwitch globalHotkeySwitch = new() { Text = "Global hotkey to switch to Next Best connection" };
+    private readonly ToggleSwitch gatewayCheckSwitch = new();
+    private readonly ToggleSwitch captivePortalSwitch = new();
+    private readonly ToggleSwitch proxyHealthSwitch = new();
+    private readonly ToggleSwitch autoDnsFailoverSwitch = new();
+    private readonly ToggleSwitch undoToastSwitch = new();
+    private readonly ToggleSwitch soundAlertsSwitch = new();
+    private readonly ComboBox soundPicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
+    private readonly TextBox txtSoundPath = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
+    private readonly FluentSlider volumeSlider = new() { Minimum = 0, Maximum = 100, Step = 5, Value = 70, UnitSuffix = "%", Width = 190 };
+    private readonly ComboBox popupPositionPicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
+    private readonly SegmentedBar popupSizeBar = new("Compact", "Medium", "Large");
+    private readonly FluentSlider popupScaleSlider = new() { Minimum = 80, Maximum = 150, Step = 5, Value = 100, UnitSuffix = "%", Width = 190 };
+    private readonly ToggleSwitch persistentTrafficSwitch = new();
+    private readonly ToggleSwitch appUsageSwitch = new();
+    private readonly ToggleSwitch spikeAlertSwitch = new();
+    private readonly ToggleSwitch uptimeHistorySwitch = new();
+    private readonly ToggleSwitch globalHotkeySwitch = new();
     private readonly ComboBox hotkeyPicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
-    private readonly ToggleSwitch widgetEdgeSnapSwitch = new() { Text = "Mini Widget magnetic snap to screen edges" };
-    private readonly ToggleSwitch widgetHideFullscreenSwitch = new() { Text = "Auto-hide Mini Widget during fullscreen apps & games" };
-    private readonly ToggleSwitch locationProfilesSwitch = new() { Text = "Location Profiles (auto-apply preset by SSID or Gateway)" };
-    private readonly ToggleSwitch switchHooksSwitch = new() { Text = "Run custom command / script on network switch" };
-    private readonly ToggleSwitch multiWanDownloaderSwitch = new() { Text = "Enable Multi-WAN Download Manager (Plexo Engine — combine all networks)" };
-    private readonly ToggleSwitch downloadSuggestSwitch = new() { Text = "Suggest Multi-WAN download when copying file links" };
+    private readonly ToggleSwitch widgetEdgeSnapSwitch = new();
+    private readonly ToggleSwitch widgetHideFullscreenSwitch = new();
+    private readonly ToggleSwitch locationProfilesSwitch = new();
+    private readonly ToggleSwitch switchHooksSwitch = new();
+    private readonly ToggleSwitch multiWanDownloaderSwitch = new();
+    private readonly ToggleSwitch downloadSuggestSwitch = new();
     private readonly TextBox txtSwitchHook = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
     private readonly TextBox txtWatchlist = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
     private readonly TextBox txtLocationProfiles = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
@@ -70,6 +84,7 @@ internal sealed class SettingsDialog : Form
 
     private readonly Font titleFont = new("Segoe UI Bold", 14.5f, FontStyle.Bold);
     private readonly Font sectionFont = new("Segoe UI Semibold", 9.5f);
+    private readonly Font rowTitleFont = new("Segoe UI Semibold", 9f);
     private readonly Font descFont = new("Segoe UI", 8.25f);
     private readonly Font gridHeaderFont = new("Segoe UI Semibold", 8.75f);
     private readonly Icon? dialogIcon;
@@ -86,10 +101,11 @@ internal sealed class SettingsDialog : Form
     internal SettingsDialog(Settings settings, bool startWithWindows, bool dark)
     {
         choices = settings.DeepCopy();
+        uiLang = choices.Language;
         targetList = choices.Targets.Select(t => t with { }).ToList();
         palette = ThemePalette.For(dark);
 
-        Text = "NetSwitch Settings";
+        Text = T("NetSwitch Settings");
         dialogIcon = BrandIcons.LoadAppIcon();
         if (dialogIcon is not null) Icon = dialogIcon;
         Font = new("Segoe UI", 9.25f);
@@ -103,9 +119,40 @@ internal sealed class SettingsDialog : Form
         ThemePalette.FitToScreen(this, 780, 640, 620, 500);
         startupSwitch.Checked = startWithWindows;
 
+        ApplyLocalizedLabels();
         Build();
         LoadValuesFrom(choices);
         ValidateLive();
+    }
+
+    private void ApplyLocalizedLabels()
+    {
+        startupSwitch.Text = T("Start NetSwitch with Windows");
+        elevatedStartupSwitch.Text = T("Seamless Administrator startup task (no UAC prompt on login)");
+        notifySwitch.Text = T("Show desktop notification on automatic switch");
+        flClashSwitch.Text = T("FlClash / Proxy TUN compatibility (manage InterfaceMetric)");
+        speedEnabledSwitch.Text = T("Enable periodic download speed tests");
+        themeBar.SetLabels(T("Follow System"), T("Dark"), T("Light"));
+        trayStyleBar.SetLabels(T("Brand + Dot"), T("Status Color"));
+        popupSizeBar.SetLabels(T("Compact"), T("Medium"), T("Large"));
+
+        gatewayCheckSwitch.Text = T("Gateway vs ISP separation (ping local router)");
+        captivePortalSwitch.Text = T("Captive Portal detection (hotel / cafe login pages)");
+        proxyHealthSwitch.Text = T("Proxy / TUN egress health monitoring");
+        autoDnsFailoverSwitch.Text = T("Smart Auto-DNS failover when DNS times out");
+        undoToastSwitch.Text = T("Interactive Undo Switch toast after switching");
+        soundAlertsSwitch.Text = T("Subtle audio chimes on switch or outage");
+        persistentTrafficSwitch.Text = T("Persistent daily & monthly traffic history");
+        appUsageSwitch.Text = T("Per-application traffic usage tracking & reports");
+        spikeAlertSwitch.Text = T("Background app traffic spike alerts");
+        uptimeHistorySwitch.Text = T("24-hour uptime percentage & outage timeline");
+        globalHotkeySwitch.Text = T("Global hotkey to switch to Next Best connection");
+        widgetEdgeSnapSwitch.Text = T("Mini Widget magnetic snap to screen edges");
+        widgetHideFullscreenSwitch.Text = T("Auto-hide Mini Widget during fullscreen apps & games");
+        locationProfilesSwitch.Text = T("Location Profiles (auto-apply preset by SSID or Gateway)");
+        switchHooksSwitch.Text = T("Run custom command / script on network switch");
+        multiWanDownloaderSwitch.Text = T("Enable Multi-WAN Download Manager (Plexo Engine — combine all networks)");
+        downloadSuggestSwitch.Text = T("Suggest Multi-WAN download when copying file links");
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -126,8 +173,8 @@ internal sealed class SettingsDialog : Form
         var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new(0, 0, 0, 6) };
         header.RowStyles.Add(new(SizeType.AutoSize));
         header.RowStyles.Add(new(SizeType.AutoSize));
-        header.Controls.Add(new Label { Text = "Settings", AutoSize = true, Font = titleFont, ForeColor = palette.TextPrimary, Margin = new(0) });
-        header.Controls.Add(new Label { Text = "Tune failover behavior, appearance, and connectivity test destinations.", AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0, 1, 0, 0) });
+        header.Controls.Add(new Label { Text = T("Settings"), AutoSize = true, Font = titleFont, ForeColor = palette.TextPrimary, Margin = new(0) });
+        header.Controls.Add(new Label { Text = T("Tune failover behavior, appearance, and connectivity test destinations."), AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0, 1, 0, 0) });
         root.Controls.Add(header);
 
         // Fluent TabControl (4 tabs)
@@ -141,37 +188,37 @@ internal sealed class SettingsDialog : Form
 
         // Footer
         var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new(0, 6, 0, 0) };
-        footer.ColumnStyles.Add(new(SizeType.Percent, 50));
-        footer.ColumnStyles.Add(new(SizeType.Percent, 50));
+        footer.ColumnStyles.Add(new(SizeType.Percent, 62));
+        footer.ColumnStyles.Add(new(SizeType.Percent, 38));
 
         var leftBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new(0) };
-        var resetAll = new RoundedButton { Text = "Reset Defaults" };
+        var resetAll = new RoundedButton { Text = T("Reset Defaults") };
         resetAll.ApplyTheme(palette);
         resetAll.Margin = new(0, 0, 6, 0);
         resetAll.Click += (_, _) =>
         {
-            choices = new Settings { Mode = choices.Mode, Priority = [.. choices.Priority], Adapters = new(choices.Adapters) };
+            choices = new Settings { Mode = choices.Mode, Language = choices.Language, Priority = [.. choices.Priority], Adapters = new(choices.Adapters) };
             targetList.Clear();
             targetList.AddRange(choices.Targets.Select(t => t with { }));
             LoadValuesFrom(choices);
-            presetStatusLabel.Text = "Restored factory defaults.";
+            presetStatusLabel.Text = T("Restored factory defaults.");
             ValidateLive();
         };
-        var importBtn = new RoundedButton { Text = "Import…" };
+        var importBtn = new RoundedButton { Text = T("Import…") };
         importBtn.ApplyTheme(palette);
         importBtn.Margin = new(0, 0, 6, 0);
         importBtn.Click += (_, _) => ImportConfig();
-        var exportBtn = new RoundedButton { Text = "Export…" };
+        var exportBtn = new RoundedButton { Text = T("Export…") };
         exportBtn.ApplyTheme(palette);
         exportBtn.Click += (_, _) => ExportConfig();
         leftBtns.Controls.AddRange([resetAll, importBtn, exportBtn]);
         footer.Controls.Add(leftBtns, 0, 0);
 
         var rightBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = new(0) };
-        var cancel = new RoundedButton { Text = "Cancel", DialogResult = DialogResult.Cancel };
+        var cancel = new RoundedButton { Text = T("Cancel"), DialogResult = DialogResult.Cancel };
         cancel.ApplyTheme(palette);
         cancel.Margin = new(8, 0, 0, 0);
-        var save = new RoundedButton { Text = "Save Settings", Variant = ButtonVariant.Primary };
+        var save = new RoundedButton { Text = T("Save Settings"), Variant = ButtonVariant.Primary };
         save.ApplyTheme(palette);
         save.Click += (_, _) => Save();
         rightBtns.Controls.AddRange([cancel, save]);
@@ -184,7 +231,7 @@ internal sealed class SettingsDialog : Form
 
     private TabPage BuildGeneralTab()
     {
-        var page = new TabPage("General & Presets") { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(2, 10, 2, 4), AutoScroll = true };
+        var page = new TabPage(T("General & Presets")) { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(2, 10, 2, 4), AutoScroll = true };
         var stack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2 };
         stack.ColumnStyles.Add(new(SizeType.Percent, 100));
 
@@ -192,16 +239,16 @@ internal sealed class SettingsDialog : Form
         var presetCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 12), Margin = new(0, 0, 0, 12) };
         presetCard.ApplyTheme(palette);
         var presetLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 3, BackColor = palette.Surface };
-        presetLayout.Controls.Add(new Label { Text = "QUICK TUNING PROFILES", AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 4) });
-        presetLayout.Controls.Add(new Label { Text = "Choose a one-click profile tailored to your connection stability, or customize values in the next tab.", AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0, 0, 0, 10) });
+        presetLayout.Controls.Add(new Label { Text = T("QUICK TUNING PROFILES"), AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 4) });
+        presetLayout.Controls.Add(new Label { Text = T("Choose a one-click profile tailored to your connection stability, or customize values in the next tab."), AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0, 0, 0, 10) });
 
         var presetGrid = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 2, BackColor = palette.Surface, Margin = new(0) };
         presetGrid.ColumnStyles.Add(new(SizeType.Percent, 50));
         presetGrid.ColumnStyles.Add(new(SizeType.Percent, 50));
-        presetGrid.Controls.Add(PresetTile("Balanced (Recommended)", "5s checks • 3.5s timeout • 30s cooldown", () => ApplyPreset("Balanced")), 0, 0);
-        presetGrid.Controls.Add(PresetTile("Fast Failover", "3s checks • 2.4s timeout • quick switch", () => ApplyPreset("FastFailover")), 1, 0);
-        presetGrid.Controls.Add(PresetTile("Ultra-Stable (Anti-Flap)", "6s checks • 4.5s timeout • 60s cooldown", () => ApplyPreset("UltraStable")), 0, 1);
-        presetGrid.Controls.Add(PresetTile("Low Data / Metered", "10s checks • speed tests disabled", () => ApplyPreset("LowData")), 1, 1);
+        presetGrid.Controls.Add(PresetTile(T("Balanced (Recommended)"), T("5s checks • 3.5s timeout • 30s cooldown"), () => ApplyPreset("Balanced")), 0, 0);
+        presetGrid.Controls.Add(PresetTile(T("Fast Failover"), T("3s checks • 2.4s timeout • quick switch"), () => ApplyPreset("FastFailover")), 1, 0);
+        presetGrid.Controls.Add(PresetTile(T("Ultra-Stable (Anti-Flap)"), T("6s checks • 4.5s timeout • 60s cooldown"), () => ApplyPreset("UltraStable")), 0, 1);
+        presetGrid.Controls.Add(PresetTile(T("Low Data / Metered"), T("10s checks • speed tests disabled"), () => ApplyPreset("LowData")), 1, 1);
         presetLayout.Controls.Add(presetGrid);
 
         presetStatusLabel.Font = descFont;
@@ -215,20 +262,26 @@ internal sealed class SettingsDialog : Form
         var sysCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 12), Margin = new(0) };
         sysCard.ApplyTheme(palette);
         var sysLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 6, BackColor = palette.Surface };
-        sysLayout.Controls.Add(new Label { Text = "SYSTEM & APPEARANCE", UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 10) });
+        sysLayout.Controls.Add(new Label { Text = T("SYSTEM & APPEARANCE"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 10) });
 
         var themeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 0, 0, 10) };
-        themeRow.Controls.Add(new Label { Text = "Theme:", AutoSize = true, Margin = new(0, 6, 10, 0), ForeColor = palette.TextPrimary, Font = sectionFont });
+        themeRow.Controls.Add(new Label { Text = T("Theme:"), AutoSize = true, Margin = new(0, 6, 10, 0), ForeColor = palette.TextPrimary, Font = sectionFont });
         themeBar.ApplyTheme(palette);
         themeBar.Margin = new(0, 0, 18, 0);
         themeRow.Controls.Add(themeBar);
-        themeRow.Controls.Add(new Label { Text = "Language:", AutoSize = true, Margin = new(0, 6, 10, 0), ForeColor = palette.TextPrimary, Font = sectionFont });
+        themeRow.Controls.Add(new Label { Text = T("Language:"), AutoSize = true, Margin = new(0, 6, 10, 0), ForeColor = palette.TextPrimary, Font = sectionFont });
         langBar.ApplyTheme(palette);
+        langBar.SelectedIndexChanged += (_, _) =>
+        {
+            var targetLang = langBar.SelectedIndex == 1 ? "فارسی" : "English";
+            if (!string.Equals(targetLang, uiLang, StringComparison.Ordinal))
+                presetStatusLabel.Text = Strings.T("Language will apply across all windows after clicking Save Settings.", targetLang);
+        };
         themeRow.Controls.Add(langBar);
         sysLayout.Controls.Add(themeRow);
 
         var trayRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 0, 0, 10) };
-        trayRow.Controls.Add(new Label { Text = "Tray Icon:", AutoSize = true, Margin = new(0, 6, 10, 0), ForeColor = palette.TextPrimary, Font = sectionFont });
+        trayRow.Controls.Add(new Label { Text = T("Tray Icon:"), AutoSize = true, Margin = new(0, 6, 10, 0), ForeColor = palette.TextPrimary, Font = sectionFont });
         trayStyleBar.ApplyTheme(palette);
         trayRow.Controls.Add(trayStyleBar);
         sysLayout.Controls.Add(trayRow);
@@ -242,7 +295,7 @@ internal sealed class SettingsDialog : Form
         }
         sysLayout.Controls.Add(new Label
         {
-            Text = "Tip: Keep FlClash / Proxy TUN compatibility enabled when using Mihomo, FlClash, or split-route TUN proxies.",
+            Text = T("Tip: Keep FlClash / Proxy TUN compatibility enabled when using Mihomo, FlClash, or split-route TUN proxies."),
             AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(ThemePalette.Scale(this, 50), 0, 0, 0)
         });
         sysCard.Controls.Add(sysLayout);
@@ -285,34 +338,34 @@ internal sealed class SettingsDialog : Form
             _ => SettingsPresets.Balanced(choices)
         };
         LoadValuesFrom(choices);
-        presetStatusLabel.Text = $"Applied '{name}' profile. Click Save Settings to keep changes.";
+        presetStatusLabel.Text = F("Applied '{0}' profile. Click Save Settings to keep changes.", name);
         ValidateLive();
     }
 
     private TabPage BuildMonitoringTab()
     {
-        var page = new TabPage("Monitoring & Failover") { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(2, 10, 2, 4), AutoScroll = true };
+        var page = new TabPage(T("Monitoring & Failover")) { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(2, 10, 2, 4), AutoScroll = true };
         var stack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 3 };
         stack.ColumnStyles.Add(new(SizeType.Percent, 100));
 
-        stack.Controls.Add(BuildSectionCard("PROBING & TIMING",
-            ("Check Interval (seconds)", "How often NetSwitch probes each physical adapter.", numInterval),
-            ("Probe Timeout (ms)", "Max wait per HTTPS probe (must be less than Check Interval).", numTimeout),
-            ("Minimum Valid Samples", "Samples required before automatic switching evaluates a link.", numMinSamples)));
+        stack.Controls.Add(BuildSectionCard(T("PROBING & TIMING"),
+            (T("Check Interval (seconds)"), T("How often NetSwitch probes each physical adapter."), numInterval),
+            (T("Probe Timeout (ms)"), T("Max wait per HTTPS probe (must be less than Check Interval)."), numTimeout),
+            (T("Minimum Valid Samples"), T("Samples required before automatic switching evaluates a link."), numMinSamples)));
 
-        stack.Controls.Add(BuildSectionCard("FAILOVER SENSITIVITY",
-            ("Offline Cycles", "Consecutive failed cycles before emergency failover.", numOffline),
-            ("Poor Quality Cycles", "Consecutive degraded cycles before leaving a poor link.", numPoor),
-            ("Recovery Cycles", "Consecutive healthy cycles required to trust a standby link.", numRecovery),
-            ("Switch Cooldown (seconds)", "Wait time between non-emergency switches to prevent flapping.", numCooldown)));
+        stack.Controls.Add(BuildSectionCard(T("FAILOVER SENSITIVITY"),
+            (T("Offline Cycles"), T("Consecutive failed cycles before emergency failover."), numOffline),
+            (T("Poor Quality Cycles"), T("Consecutive degraded cycles before leaving a poor link."), numPoor),
+            (T("Recovery Cycles"), T("Consecutive healthy cycles required to trust a standby link."), numRecovery),
+            (T("Switch Cooldown (seconds)"), T("Wait time between non-emergency switches to prevent flapping."), numCooldown)));
 
-        var speedCard = BuildSectionCard("QUALITY & SPEED THRESHOLDS",
-            ("Poor Latency (ms)", "Average latency at or above which a connection is degraded.", numPoorLatency),
-            ("Poor Probe Loss (%)", "Probe failure percentage that marks a cycle degraded.", numPoorLoss),
-            ("Minimum Speed (Mb/s)", "Download speed below which a connection is marked poor.", numMinMbps),
-            ("Smart Auto Score Margin", "Score advantage required to switch electively in Smart Auto.", numScoreMargin),
-            ("Speed Test Interval (sec)", "How often staggered speed tests run per adapter.", numSpeedInterval),
-            ("Speed Payload Size (KB)", "Lightweight download sample size (8–1024 KB).", numSpeedKb));
+        var speedCard = BuildSectionCard(T("QUALITY & SPEED THRESHOLDS"),
+            (T("Poor Latency (ms)"), T("Average latency at or above which a connection is degraded."), numPoorLatency),
+            (T("Poor Probe Loss (%)"), T("Probe failure percentage that marks a cycle degraded."), numPoorLoss),
+            (T("Minimum Speed (Mb/s)"), T("Download speed below which a connection is marked poor."), numMinMbps),
+            (T("Smart Auto Score Margin"), T("Score advantage required to switch electively in Smart Auto."), numScoreMargin),
+            (T("Speed Test Interval (sec)"), T("How often staggered speed tests run per adapter."), numSpeedInterval),
+            (T("Speed Payload Size (KB)"), T("Lightweight download sample size (8–1024 KB)."), numSpeedKb));
 
         speedEnabledSwitch.ApplyTheme(palette);
         speedEnabledSwitch.Dock = DockStyle.Top;
@@ -345,7 +398,7 @@ internal sealed class SettingsDialog : Form
         {
             var (label, desc, input) = rows[i];
             var textStack = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, BackColor = palette.Surface, Margin = new(0, 2, 10, 6) };
-            textStack.Controls.Add(new Label { Text = label, UseMnemonic = false, AutoSize = true, ForeColor = palette.TextPrimary, Font = new("Segoe UI Semibold", 9f), Margin = new(0) });
+            textStack.Controls.Add(new Label { Text = label, UseMnemonic = false, AutoSize = true, ForeColor = palette.TextPrimary, Font = rowTitleFont, Margin = new(0) });
             textStack.Controls.Add(new Label { Text = desc, UseMnemonic = false, AutoSize = true, ForeColor = palette.TextSecondary, Font = descFont, Margin = new(0) });
             input.ApplyTheme(palette);
             input.Dock = DockStyle.Fill;
@@ -361,17 +414,17 @@ internal sealed class SettingsDialog : Form
 
     private TabPage BuildFeaturesTab()
     {
-        var page = new TabPage("Features & Automation") { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(2, 10, 2, 4), AutoScroll = true };
-        var stack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 3 };
+        var page = new TabPage(T("Features & Automation")) { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(2, 10, 2, 4), AutoScroll = true };
+        var stack = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 6 };
         stack.ColumnStyles.Add(new(SizeType.Percent, 100));
 
         // Card 1: Smart Network Checks & Feedback
         var netCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 10), Margin = new(0, 0, 0, 10) };
         netCard.ApplyTheme(palette);
-        var netTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 8, BackColor = palette.Surface };
+        var netTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 7, BackColor = palette.Surface };
         netTable.ColumnStyles.Add(new(SizeType.Percent, 100));
         netTable.ColumnStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 148)));
-        var h1 = new Label { Text = "SMART CHECKS & SWITCH FEEDBACK", UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) };
+        var h1 = new Label { Text = T("SMART CHECKS & SWITCH FEEDBACK"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) };
         netTable.Controls.Add(h1, 0, 0); netTable.SetColumnSpan(h1, 2);
 
         void AddToggleRow(TableLayoutPanel tbl, int row, ToggleSwitch sw, Control? rightCtrl = null)
@@ -399,13 +452,166 @@ internal sealed class SettingsDialog : Form
         netCard.Controls.Add(netTable);
         stack.Controls.Add(netCard);
 
-        // Card 2: Usage Analytics & Uptime
+        // Card 2: Disconnect Sound & Volume
+        var soundCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 10), Margin = new(0, 0, 0, 10) };
+        soundCard.ApplyTheme(palette);
+        var soundLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 4, BackColor = palette.Surface };
+        soundLayout.Controls.Add(new Label { Text = T("DISCONNECT SOUND & VOLUME"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) });
+
+        StyleComboBox(soundPicker);
+        soundPicker.Items.AddRange([
+            new NamedChoice("SoftChime", T("Soft Chime")),
+            new NamedChoice("DoubleBeep", T("Double Beep")),
+            new NamedChoice("AlertPulse", T("Alert Pulse")),
+            new NamedChoice("RadarPing", T("Radar Ping")),
+            new NamedChoice("UrgentTone", T("Urgent Tone")),
+            new NamedChoice("Custom", T("Custom WAV…")),
+            new NamedChoice("None", T("Silent / None"))
+        ]);
+
+        var soundRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 0, 0, 6) };
+        soundRow.Controls.Add(new Label { Text = T("Disconnect Sound:"), AutoSize = true, ForeColor = palette.TextPrimary, Font = rowTitleFont, Margin = new(0, 6, 8, 0) });
+        soundPicker.Margin = new(0, 2, 12, 0);
+        soundRow.Controls.Add(soundPicker);
+
+        soundRow.Controls.Add(new Label { Text = T("Volume:"), AutoSize = true, ForeColor = palette.TextPrimary, Font = rowTitleFont, Margin = new(0, 6, 6, 0) });
+        volumeSlider.ApplyTheme(palette);
+        volumeSlider.Margin = new(0, 0, 10, 0);
+        soundRow.Controls.Add(volumeSlider);
+
+        var testSoundBtn = new RoundedButton { Text = T("Test Sound"), Variant = ButtonVariant.Default, Margin = new(0, 0, 0, 0) };
+        testSoundBtn.ApplyTheme(palette);
+        testSoundBtn.Click += (_, _) =>
+        {
+            var id = (soundPicker.SelectedItem as NamedChoice)?.Key ?? "SoftChime";
+            SoundCue.PlayDisconnect(id, volumeSlider.Value, txtSoundPath.Text.Trim());
+        };
+        soundRow.Controls.Add(testSoundBtn);
+        soundLayout.Controls.Add(soundRow);
+
+        txtSoundPath.BackColor = palette.SurfaceAlt;
+        txtSoundPath.ForeColor = palette.TextPrimary;
+        var wavRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, RowCount = 1, BackColor = palette.Surface, Margin = new(0, 2, 0, 2) };
+        wavRow.ColumnStyles.Add(new(SizeType.AutoSize));
+        wavRow.ColumnStyles.Add(new(SizeType.Percent, 100));
+        wavRow.ColumnStyles.Add(new(SizeType.AutoSize));
+        wavRow.Controls.Add(new Label { Text = T("Custom WAV file:"), AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0, 6, 8, 0) }, 0, 0);
+        wavRow.Controls.Add(txtSoundPath, 1, 0);
+        var browseWavBtn = new RoundedButton { Text = T("Browse…"), Variant = ButtonVariant.Ghost, Margin = new(6, 0, 0, 0) };
+        browseWavBtn.ApplyTheme(palette);
+        browseWavBtn.Click += (_, _) =>
+        {
+            using var ofd = new OpenFileDialog { Filter = "WAV Audio (*.wav)|*.wav", Title = T("Custom WAV…") };
+            if (ofd.ShowDialog(this) == DialogResult.OK)
+            {
+                txtSoundPath.Text = ofd.FileName;
+                SelectChoiceByKey(soundPicker, "Custom");
+            }
+        };
+        wavRow.Controls.Add(browseWavBtn, 2, 0);
+        soundPicker.SelectedIndexChanged += (_, _) =>
+        {
+            var isCustom = string.Equals((soundPicker.SelectedItem as NamedChoice)?.Key, "Custom", StringComparison.Ordinal);
+            txtSoundPath.Enabled = isCustom;
+            browseWavBtn.Enabled = isCustom;
+        };
+        soundLayout.Controls.Add(wavRow);
+        soundCard.Controls.Add(soundLayout);
+        stack.Controls.Add(soundCard);
+
+        // Card 3: Popup Position & Size (Non-Focus-Stealing)
+        var popupCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 10), Margin = new(0, 0, 0, 10) };
+        popupCard.ApplyTheme(palette);
+        var popupLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 4, BackColor = palette.Surface };
+        popupLayout.Controls.Add(new Label { Text = T("POPUP POSITION & SIZE"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) });
+
+        StyleComboBox(popupPositionPicker);
+        popupPositionPicker.Items.AddRange([
+            new NamedChoice("BottomRight", T("Bottom-Right")),
+            new NamedChoice("BottomLeft", T("Bottom-Left")),
+            new NamedChoice("TopRight", T("Top-Right")),
+            new NamedChoice("TopLeft", T("Top-Left")),
+            new NamedChoice("TopCenter", T("Top-Center")),
+            new NamedChoice("BottomCenter", T("Bottom-Center")),
+            new NamedChoice("Custom", T("Custom (Dragged)"))
+        ]);
+
+        var popRow1 = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 0, 0, 8) };
+        popRow1.Controls.Add(new Label { Text = T("Popup Position:"), AutoSize = true, ForeColor = palette.TextPrimary, Font = rowTitleFont, Margin = new(0, 6, 8, 0) });
+        popupPositionPicker.Margin = new(0, 2, 14, 0);
+        popRow1.Controls.Add(popupPositionPicker);
+
+        popRow1.Controls.Add(new Label { Text = T("Popup Size:"), AutoSize = true, ForeColor = palette.TextPrimary, Font = rowTitleFont, Margin = new(0, 6, 8, 0) });
+        popupSizeBar.ApplyTheme(palette);
+        popupSizeBar.SelectedIndexChanged += (_, _) =>
+        {
+            if (syncingPopupScale) return;
+            syncingPopupScale = true;
+            popupScaleSlider.Value = popupSizeBar.SelectedIndex switch { 0 => 85, 2 => 125, _ => 100 };
+            syncingPopupScale = false;
+        };
+        popRow1.Controls.Add(popupSizeBar);
+        popupLayout.Controls.Add(popRow1);
+
+        var popRow2 = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 0, 0, 6) };
+        popRow2.Controls.Add(new Label { Text = T("Scale:"), AutoSize = true, ForeColor = palette.TextPrimary, Font = rowTitleFont, Margin = new(0, 6, 8, 0) });
+        popupScaleSlider.ApplyTheme(palette);
+        popupScaleSlider.Margin = new(0, 0, 12, 0);
+        popupScaleSlider.ValueChanged += (_, _) =>
+        {
+            if (syncingPopupScale) return;
+            syncingPopupScale = true;
+            popupSizeBar.SelectedIndex = popupScaleSlider.Value <= 92 ? 0 : popupScaleSlider.Value >= 115 ? 2 : 1;
+            syncingPopupScale = false;
+        };
+        popRow2.Controls.Add(popupScaleSlider);
+
+        var previewPopupBtn = new RoundedButton { Text = T("Preview Popup"), Variant = ButtonVariant.Default, Margin = new(0, 0, 8, 0) };
+        previewPopupBtn.ApplyTheme(palette);
+        previewPopupBtn.Click += (_, _) =>
+        {
+            previewToast ??= new SwitchToast(() => { });
+            previewToast.ApplyTheme(palette);
+            var staged = BuildCandidate();
+            previewToast.ShowPreview(staged, movedPt =>
+            {
+                stagedPopupX = movedPt.X;
+                stagedPopupY = movedPt.Y;
+                SelectChoiceByKey(popupPositionPicker, "Custom");
+            });
+        };
+        popRow2.Controls.Add(previewPopupBtn);
+
+        var resetPopupBtn = new RoundedButton { Text = T("Reset Position"), Variant = ButtonVariant.Ghost };
+        resetPopupBtn.ApplyTheme(palette);
+        resetPopupBtn.Click += (_, _) =>
+        {
+            stagedPopupX = null;
+            stagedPopupY = null;
+            SelectChoiceByKey(popupPositionPicker, "BottomRight");
+            syncingPopupScale = true;
+            popupSizeBar.SelectedIndex = 1;
+            popupScaleSlider.Value = 100;
+            syncingPopupScale = false;
+        };
+        popRow2.Controls.Add(resetPopupBtn);
+        popupLayout.Controls.Add(popRow2);
+
+        popupLayout.Controls.Add(new Label
+        {
+            Text = T("Tip: Popups never steal focus from your active app or game. Drag any popup directly to set a custom position."),
+            AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0, 2, 0, 0)
+        });
+        popupCard.Controls.Add(popupLayout);
+        stack.Controls.Add(popupCard);
+
+        // Card 4: Usage Analytics & Uptime
         var usageCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 10), Margin = new(0, 0, 0, 10) };
         usageCard.ApplyTheme(palette);
         var usageTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 5, BackColor = palette.Surface };
         usageTable.ColumnStyles.Add(new(SizeType.Percent, 100));
         usageTable.ColumnStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 148)));
-        var h2 = new Label { Text = "USAGE ANALYTICS & UPTIME", UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) };
+        var h2 = new Label { Text = T("USAGE ANALYTICS & UPTIME"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) };
         usageTable.Controls.Add(h2, 0, 0); usageTable.SetColumnSpan(h2, 2);
         AddToggleRow(usageTable, 1, persistentTrafficSwitch);
         AddToggleRow(usageTable, 2, appUsageSwitch);
@@ -414,18 +620,17 @@ internal sealed class SettingsDialog : Form
         usageCard.Controls.Add(usageTable);
         stack.Controls.Add(usageCard);
 
-        // Card 3: Automation, Widget & Watchlist
+        // Card 5: Automation, Widget & Watchlist
         var autoCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 10), Margin = new(0, 0, 0, 6) };
         autoCard.ApplyTheme(palette);
         var autoTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 9, BackColor = palette.Surface };
         autoTable.ColumnStyles.Add(new(SizeType.Percent, 100));
         autoTable.ColumnStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 148)));
-        var h3 = new Label { Text = "AUTOMATION, WIDGET & CUSTOM RULES", UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) };
+        var h3 = new Label { Text = T("AUTOMATION, WIDGET & CUSTOM RULES"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) };
         autoTable.Controls.Add(h3, 0, 0); autoTable.SetColumnSpan(h3, 2);
 
+        StyleComboBox(hotkeyPicker);
         hotkeyPicker.Items.AddRange(["Ctrl+Alt+N", "Ctrl+Alt+S", "Ctrl+Shift+N", "Ctrl+Shift+S"]);
-        hotkeyPicker.BackColor = palette.SurfaceAlt;
-        hotkeyPicker.ForeColor = palette.TextPrimary;
         AddToggleRow(autoTable, 1, globalHotkeySwitch, hotkeyPicker);
         AddToggleRow(autoTable, 2, widgetEdgeSnapSwitch);
         AddToggleRow(autoTable, 3, widgetHideFullscreenSwitch);
@@ -434,7 +639,7 @@ internal sealed class SettingsDialog : Form
         txtLocationProfiles.BackColor = palette.SurfaceAlt;
         txtLocationProfiles.ForeColor = palette.TextPrimary;
         var locRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2, BackColor = palette.Surface, Margin = new(0, 0, 0, 6) };
-        locRow.Controls.Add(new Label { Text = "Location Rules (format: Name=SSID_or_Gateway=Preset, separated by ; e.g. Office=192.168.1.1=Balanced; Travel=iPhone=LowData)", UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
+        locRow.Controls.Add(new Label { Text = T("Location Rules (format: Name=SSID_or_Gateway=Preset, separated by ; e.g. Office=192.168.1.1=Balanced; Travel=iPhone=LowData)"), UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
         locRow.Controls.Add(txtLocationProfiles);
         autoTable.Controls.Add(locRow, 0, 5); autoTable.SetColumnSpan(locRow, 2);
 
@@ -442,27 +647,27 @@ internal sealed class SettingsDialog : Form
         txtSwitchHook.BackColor = palette.SurfaceAlt;
         txtSwitchHook.ForeColor = palette.TextPrimary;
         var hookRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2, BackColor = palette.Surface, Margin = new(0, 0, 0, 6) };
-        hookRow.Controls.Add(new Label { Text = "On-Switch Command (tokens: %ADAPTER%, %PREVIOUS%, %REASON%, %METERED%)", UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
+        hookRow.Controls.Add(new Label { Text = T("On-Switch Command (tokens: %ADAPTER%, %PREVIOUS%, %REASON%, %METERED%)"), UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
         hookRow.Controls.Add(txtSwitchHook);
         autoTable.Controls.Add(hookRow, 0, 7); autoTable.SetColumnSpan(hookRow, 2);
 
         txtWatchlist.BackColor = palette.SurfaceAlt;
         txtWatchlist.ForeColor = palette.TextPrimary;
         var watchRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2, BackColor = palette.Surface, Margin = new(0) };
-        watchRow.Controls.Add(new Label { Text = "Custom Ping Watchlist (format: Name=Host:Port separated by ; e.g. Cloudflare=1.1.1.1:443; Google=8.8.8.8:443)", UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
+        watchRow.Controls.Add(new Label { Text = T("Custom Ping Watchlist (format: Name=Host:Port separated by ; e.g. Cloudflare=1.1.1.1:443; Google=8.8.8.8:443)"), UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
         watchRow.Controls.Add(txtWatchlist);
         autoTable.Controls.Add(watchRow, 0, 8); autoTable.SetColumnSpan(watchRow, 2);
 
         autoCard.Controls.Add(autoTable);
         stack.Controls.Add(autoCard);
 
-        // Card 4: Multi-WAN Downloader (Plexo Engine)
+        // Card 6: Multi-WAN Downloader (Plexo Engine)
         var dlCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 10), Margin = new(0, 10, 0, 6) };
         dlCard.ApplyTheme(palette);
         var dlTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 8, BackColor = palette.Surface };
         dlTable.ColumnStyles.Add(new(SizeType.Percent, 100));
         dlTable.ColumnStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 148)));
-        var h4 = new Label { Text = "MULTI-WAN DOWNLOADER (PLEXO ENGINE)", UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) };
+        var h4 = new Label { Text = T("MULTI-WAN DOWNLOADER (PLEXO ENGINE)"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) };
         dlTable.Controls.Add(h4, 0, 0); dlTable.SetColumnSpan(h4, 2);
 
         AddToggleRow(dlTable, 1, multiWanDownloaderSwitch);
@@ -476,18 +681,18 @@ internal sealed class SettingsDialog : Form
             dlTable.Controls.Add(new Label { Text = lbl, UseMnemonic = false, AutoSize = true, ForeColor = palette.TextPrimary, Margin = new(0, 7, 8, 4) }, 0, row);
             dlTable.Controls.Add(st, 1, row);
         }
-        AddLabeledStepper(3, "Parallel streams per network", numDlStreams);
-        AddLabeledStepper(4, "Max concurrent downloads", numDlConcurrent);
-        AddLabeledStepper(5, "Global speed limit (0 = unlimited)", numDlSpeedLimit);
+        AddLabeledStepper(3, T("Parallel streams per network"), numDlStreams);
+        AddLabeledStepper(4, T("Max concurrent downloads"), numDlConcurrent);
+        AddLabeledStepper(5, T("Global speed limit (0 = unlimited)"), numDlSpeedLimit);
 
         txtDownloadFolder.BackColor = palette.SurfaceAlt;
         txtDownloadFolder.ForeColor = palette.TextPrimary;
         var dlFolderRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 2, BackColor = palette.Surface, Margin = new(0, 2, 0, 6) };
         dlFolderRow.ColumnStyles.Add(new(SizeType.Percent, 100));
         dlFolderRow.ColumnStyles.Add(new(SizeType.AutoSize));
-        dlFolderRow.Controls.Add(new Label { Text = "Default Download Folder (blank = Windows Downloads):", UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary }, 0, 0);
+        dlFolderRow.Controls.Add(new Label { Text = T("Default Download Folder (blank = Windows Downloads):"), UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary }, 0, 0);
         dlFolderRow.SetColumnSpan(dlFolderRow.Controls[0], 2);
-        var dlBrowse = new RoundedButton { Text = "Browse…", Variant = ButtonVariant.Ghost, Margin = new(6, 0, 0, 0) };
+        var dlBrowse = new RoundedButton { Text = T("Browse…"), Variant = ButtonVariant.Ghost, Margin = new(6, 0, 0, 0) };
         dlBrowse.ApplyTheme(palette);
         dlBrowse.Click += (_, _) =>
         {
@@ -501,7 +706,7 @@ internal sealed class SettingsDialog : Form
         txtDownloadExcluded.BackColor = palette.SurfaceAlt;
         txtDownloadExcluded.ForeColor = palette.TextPrimary;
         var dlExclRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2, BackColor = palette.Surface, Margin = new(0) };
-        dlExclRow.Controls.Add(new Label { Text = "Excluded domains for download suggestions (comma-separated, e.g. example.com, internal.local):", UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
+        dlExclRow.Controls.Add(new Label { Text = T("Excluded domains for download suggestions (comma-separated, e.g. example.com, internal.local):"), UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
         dlExclRow.Controls.Add(txtDownloadExcluded);
         dlTable.Controls.Add(dlExclRow, 0, 7); dlTable.SetColumnSpan(dlExclRow, 2);
 
@@ -514,18 +719,18 @@ internal sealed class SettingsDialog : Form
 
     private TabPage BuildDestinationsTab()
     {
-        var page = new TabPage("Test Destinations") { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(2, 10, 2, 4) };
+        var page = new TabPage(T("Test Destinations")) { BackColor = palette.Canvas, ForeColor = palette.TextPrimary, Padding = new(2, 10, 2, 4) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
         layout.RowStyles.Add(new(SizeType.Percent, 100));
         layout.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 40)));
         layout.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 106)));
         layout.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 26)));
 
-        targetsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Url", HeaderText = "HTTPS URL", FillWeight = 36, SortMode = DataGridViewColumnSortMode.NotSortable });
+        targetsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Url", HeaderText = T("HTTPS URL"), FillWeight = 36, SortMode = DataGridViewColumnSortMode.NotSortable });
         targetsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "IPv4", HeaderText = "IPv4", FillWeight = 18, SortMode = DataGridViewColumnSortMode.NotSortable });
         targetsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "IPv6", HeaderText = "IPv6", FillWeight = 22, SortMode = DataGridViewColumnSortMode.NotSortable });
-        targetsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Dns4", HeaderText = "DNS v4", FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
-        targetsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Dns6", HeaderText = "DNS v6", FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
+        targetsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Dns4", HeaderText = T("DNS v4"), FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
+        targetsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Dns6", HeaderText = T("DNS v6"), FillWeight = 12, SortMode = DataGridViewColumnSortMode.NotSortable });
         targetsGrid.RowTemplate.Height = ThemePalette.Scale(this, 34);
         targetsGrid.BackgroundColor = palette.Surface;
         targetsGrid.GridColor = palette.Border;
@@ -546,10 +751,10 @@ internal sealed class SettingsDialog : Form
         layout.Controls.Add(gridCard);
 
         var targetBtns = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, Margin = new(0) };
-        var addBtn = new RoundedButton { Text = "+ Add Target" };
-        var editBtn = new RoundedButton { Text = "Edit Selected" };
-        var removeBtn = new RoundedButton { Text = "Remove", Variant = ButtonVariant.Danger };
-        var resetBtn = new RoundedButton { Text = "Reset Destinations" };
+        var addBtn = new RoundedButton { Text = T("+ Add Target") };
+        var editBtn = new RoundedButton { Text = T("Edit Selected") };
+        var removeBtn = new RoundedButton { Text = T("Remove"), Variant = ButtonVariant.Danger };
+        var resetBtn = new RoundedButton { Text = T("Reset Destinations") };
         addBtn.Click += (_, _) => AddTarget();
         editBtn.Click += (_, _) => EditSelectedTarget();
         removeBtn.Click += (_, _) => RemoveSelectedTarget();
@@ -588,12 +793,12 @@ internal sealed class SettingsDialog : Form
             tb.ForeColor = palette.TextPrimary;
             tb.TextChanged += (_, _) => ValidateLive();
         }
-        speedGrid.Controls.Add(new Label { Text = "Speed URL:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = palette.TextSecondary }, 0, 0);
+        speedGrid.Controls.Add(new Label { Text = T("Speed URL:"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = palette.TextSecondary }, 0, 0);
         speedGrid.Controls.Add(txtSpeedUrl, 1, 0);
         speedGrid.SetColumnSpan(txtSpeedUrl, 3);
-        speedGrid.Controls.Add(new Label { Text = "Speed IPv4:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = palette.TextSecondary }, 0, 1);
+        speedGrid.Controls.Add(new Label { Text = T("Speed IPv4:"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = palette.TextSecondary }, 0, 1);
         speedGrid.Controls.Add(txtSpeedV4, 1, 1);
-        speedGrid.Controls.Add(new Label { Text = "Speed IPv6:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, ForeColor = palette.TextSecondary, Padding = new(0, 0, 6, 0) }, 2, 1);
+        speedGrid.Controls.Add(new Label { Text = T("Speed IPv6:"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleRight, ForeColor = palette.TextSecondary, Padding = new(0, 0, 6, 0) }, 2, 1);
         speedGrid.Controls.Add(txtSpeedV6, 3, 1);
         speedCard.Controls.Add(speedGrid);
         layout.Controls.Add(speedCard);
@@ -620,6 +825,16 @@ internal sealed class SettingsDialog : Form
         autoDnsFailoverSwitch.Checked = source.AutoDnsFailoverEnabled;
         undoToastSwitch.Checked = source.SwitchUndoToastEnabled;
         soundAlertsSwitch.Checked = source.SoundAlertsEnabled;
+        SelectChoiceByKey(soundPicker, source.DisconnectSound);
+        txtSoundPath.Text = source.DisconnectSoundPath;
+        volumeSlider.Value = Math.Clamp(source.SoundVolumePercent, 0, 100);
+        SelectChoiceByKey(popupPositionPicker, source.PopupPosition);
+        syncingPopupScale = true;
+        popupSizeBar.SelectedIndex = source.PopupSize switch { "Compact" => 0, "Large" => 2, _ => 1 };
+        popupScaleSlider.Value = Math.Clamp(source.PopupScalePercent, 80, 150);
+        syncingPopupScale = false;
+        stagedPopupX = source.PopupCustomX;
+        stagedPopupY = source.PopupCustomY;
         persistentTrafficSwitch.Checked = source.PersistentTrafficEnabled;
         appUsageSwitch.Checked = source.AppUsageTrackingEnabled;
         spikeAlertSwitch.Checked = source.BackgroundSpikeAlertEnabled;
@@ -677,7 +892,7 @@ internal sealed class SettingsDialog : Form
     {
         if (targetList.Count >= 6)
         {
-            MessageBox.Show(this, "A maximum of 6 test destinations is supported.", "Test Destinations", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, T("A maximum of 6 test destinations is supported."), T("Test Destinations"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         var edited = EditTargetDialog(new ProbeTarget("https://", "", "", "", ""));
@@ -704,7 +919,7 @@ internal sealed class SettingsDialog : Form
         if (targetsGrid.SelectedRows.Count == 0) return;
         if (targetList.Count <= 2)
         {
-            MessageBox.Show(this, "At least 2 test destinations are required.", "Test Destinations", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, T("At least 2 test destinations are required."), T("Test Destinations"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         var idx = targetsGrid.SelectedRows[0].Index;
@@ -718,7 +933,7 @@ internal sealed class SettingsDialog : Form
     {
         using var dlg = new Form
         {
-            Text = "Edit Probe Target", StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false,
+            Text = T("Edit Test Destination"), StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false,
             FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false,
             Font = Font, BackColor = palette.Canvas, ForeColor = palette.TextPrimary
         };
@@ -746,10 +961,10 @@ internal sealed class SettingsDialog : Form
 
         grid.RowStyles.Add(new(SizeType.Percent, 100));
         var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new(0, 8, 0, 0) };
-        var cancel = new RoundedButton { Text = "Cancel", DialogResult = DialogResult.Cancel };
+        var cancel = new RoundedButton { Text = T("Cancel"), DialogResult = DialogResult.Cancel };
         cancel.ApplyTheme(palette);
         cancel.Margin = new(8, 0, 0, 0);
-        var ok = new RoundedButton { Text = "Apply", DialogResult = DialogResult.OK, Variant = ButtonVariant.Primary };
+        var ok = new RoundedButton { Text = T("Save"), DialogResult = DialogResult.OK, Variant = ButtonVariant.Primary };
         ok.ApplyTheme(palette);
         bar.Controls.AddRange([cancel, ok]);
         grid.Controls.Add(bar, 0, 5);
@@ -779,6 +994,14 @@ internal sealed class SettingsDialog : Form
         SwitchUndoToastEnabled = undoToastSwitch.Checked,
         SwitchUndoSeconds = (int)numUndoSeconds.Value,
         SoundAlertsEnabled = soundAlertsSwitch.Checked,
+        DisconnectSound = (soundPicker.SelectedItem as NamedChoice)?.Key ?? "SoftChime",
+        DisconnectSoundPath = txtSoundPath.Text.Trim(),
+        SoundVolumePercent = volumeSlider.Value,
+        PopupPosition = (popupPositionPicker.SelectedItem as NamedChoice)?.Key ?? "BottomRight",
+        PopupSize = popupSizeBar.SelectedIndex switch { 0 => "Compact", 2 => "Large", _ => "Medium" },
+        PopupScalePercent = popupScaleSlider.Value,
+        PopupCustomX = stagedPopupX,
+        PopupCustomY = stagedPopupY,
         PersistentTrafficEnabled = persistentTrafficSwitch.Checked,
         AppUsageTrackingEnabled = appUsageSwitch.Checked,
         BackgroundSpikeAlertEnabled = spikeAlertSwitch.Checked,
@@ -858,7 +1081,7 @@ internal sealed class SettingsDialog : Form
         {
             Preferences.Validate(BuildCandidate());
             validationLabel.ForeColor = palette.Success;
-            validationLabel.Text = "✓ All settings and test destinations are valid.";
+            validationLabel.Text = T("✓ All settings and test destinations are valid.");
         }
         catch (Exception error)
         {
@@ -874,7 +1097,7 @@ internal sealed class SettingsDialog : Form
             var portable = Preferences.ExportPortable(BuildCandidate());
             using var dlg = new SaveFileDialog
             {
-                Title = "Export Portable NetSwitch Settings",
+                Title = T("Export Portable NetSwitch Settings"),
                 Filter = "JSON files (*.json)|*.json",
                 FileName = "netswitch-config.json"
             };
@@ -894,7 +1117,7 @@ internal sealed class SettingsDialog : Form
         {
             using var dlg = new OpenFileDialog
             {
-                Title = "Import NetSwitch Settings",
+                Title = T("Import NetSwitch Settings"),
                 Filter = "JSON files (*.json)|*.json"
             };
             if (dlg.ShowDialog(this) != DialogResult.OK) return;
@@ -934,16 +1157,51 @@ internal sealed class SettingsDialog : Form
     private static void SetClamp(FluentStepper control, decimal value) =>
         control.Value = Math.Clamp(value, control.Minimum, control.Maximum);
 
+    private void StyleComboBox(ComboBox box)
+    {
+        box.BackColor = palette.SurfaceAlt;
+        box.ForeColor = palette.TextPrimary;
+        box.DrawMode = DrawMode.OwnerDrawFixed;
+        box.ItemHeight = ThemePalette.Scale(this, 22);
+        box.DrawItem += (_, args) =>
+        {
+            if (args.Index < 0) return;
+            var sel = (args.State & DrawItemState.Selected) != 0 && (args.State & DrawItemState.ComboBoxEdit) == 0;
+            using var bg = new SolidBrush(sel ? palette.AccentSoft : palette.SurfaceAlt);
+            args.Graphics.FillRectangle(bg, args.Bounds);
+            TextRenderer.DrawText(args.Graphics, box.Items[args.Index]?.ToString() ?? "", box.Font,
+                new Rectangle(args.Bounds.X + 6, args.Bounds.Y, args.Bounds.Width - 10, args.Bounds.Height),
+                palette.TextPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        };
+    }
+
+    private static void SelectChoiceByKey(ComboBox box, string key)
+    {
+        for (var i = 0; i < box.Items.Count; i++)
+        {
+            if (box.Items[i] is NamedChoice c && string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase))
+            {
+                box.SelectedIndex = i;
+                return;
+            }
+        }
+        if (box.Items.Count > 0) box.SelectedIndex = 0;
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            previewToast?.Dispose();
             dialogIcon?.Dispose();
             titleFont.Dispose();
             sectionFont.Dispose();
+            rowTitleFont.Dispose();
             descFont.Dispose();
             gridHeaderFont.Dispose();
         }
         base.Dispose(disposing);
     }
+
+    private sealed record NamedChoice(string Key, string Label) { public override string ToString() => Label; }
 }

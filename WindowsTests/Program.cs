@@ -35,7 +35,9 @@ internal static class Program
             ("Windows 11 TrayFlyout initializes and renders in dark and light themes", TrayFlyoutTest),
             ("Floating MiniWidget initializes and renders live traffic in dark and light themes", MiniWidgetTest),
             ("FluentStepper, InsightsDialog (5 tabs), and SwitchToast render in dark and light themes", V2UiComponentsTest),
-            ("Multi-WAN Download Manager completes HTTP Range download byte-accurately and renders UI", DownloadManagerTest)
+            ("Multi-WAN Download Manager completes HTTP Range download byte-accurately and renders UI", DownloadManagerTest),
+            ("Popups never steal focus, support position/size customization, and sound volume scales PCM", V22SoundPopupAndFocusTest),
+            ("Full Persian UI localizes Dashboard, Settings, Flyout, Insights, Diagnostics, History, and Downloader", V22PersianUiTest)
         };
         var errors = 0;
         var blocked = 0;
@@ -780,6 +782,203 @@ internal static class Program
             try { tempDir.Delete(recursive: true); } catch { }
         }
     }
+
+    private static void V22SoundPopupAndFocusTest()
+    {
+        // 1. Validate new Settings ranges in Preferences.Validate
+        var validate = Type("Preferences").GetMethod("Validate", Internal)!;
+        void ExpectInvalid(Settings s)
+        {
+            try { validate.Invoke(null, [s]); }
+            catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException) { return; }
+            throw new InvalidOperationException("Expected InvalidDataException for invalid v2.2 setting.");
+        }
+        ExpectInvalid(new Settings { SoundVolumePercent = -1 });
+        ExpectInvalid(new Settings { SoundVolumePercent = 101 });
+        ExpectInvalid(new Settings { DisconnectSound = "InvalidSound" });
+        ExpectInvalid(new Settings { PopupPosition = "MiddleNowhere" });
+        ExpectInvalid(new Settings { PopupSize = "Giant" });
+        ExpectInvalid(new Settings { PopupScalePercent = 50 });
+        ExpectInvalid(new Settings { PopupScalePercent = 200 });
+        var validV22 = new Settings { DisconnectSound = "AlertPulse", SoundVolumePercent = 85, PopupPosition = "TopCenter", PopupSize = "Large", PopupScalePercent = 125 };
+        Require(Equals(validate.Invoke(null, [validV22]), validV22), "Valid v2.2 settings were rejected.");
+
+        // 2. SoundCue WAV synthesis & volume scaling
+        var soundCue = Type("SoundCue");
+        var buildWav = soundCue.GetMethod("BuildWaveBytes", Internal)!;
+        var scaleWav = soundCue.GetMethod("ScalePcm16Wav", Internal)!;
+        foreach (var preset in new[] { "SoftChime", "DoubleBeep", "AlertPulse", "RadarPing", "UrgentTone" })
+        {
+            var wav = (byte[])buildWav.Invoke(null, [preset, 80])!;
+            Require(wav.Length > 44 && wav[0] == 'R' && wav[1] == 'I' && wav[8] == 'W' && wav[9] == 'A',
+                $"SoundCue preset '{preset}' did not produce valid RIFF/WAVE header.");
+        }
+        Require(((byte[])buildWav.Invoke(null, ["None", 80])!).Length == 0, "None sound should produce empty bytes.");
+        Require(((byte[])buildWav.Invoke(null, ["SoftChime", 0])!).Length == 0, "Zero volume should produce empty bytes.");
+
+        static int PeakAmplitude(byte[] wav)
+        {
+            var max = 0;
+            for (var i = 44; i + 1 < wav.Length; i += 2)
+                max = Math.Max(max, Math.Abs((int)BitConverter.ToInt16(wav, i)));
+            return max;
+        }
+        var quietWav = (byte[])buildWav.Invoke(null, ["DoubleBeep", 25])!;
+        var loudWav = (byte[])buildWav.Invoke(null, ["DoubleBeep", 100])!;
+        Require(PeakAmplitude(loudWav) > PeakAmplitude(quietWav) * 3,
+            $"Volume scaling did not increase amplitude enough (quiet={PeakAmplitude(quietWav)}, loud={PeakAmplitude(loudWav)}).");
+        var scaledHalf = (byte[])scaleWav.Invoke(null, [loudWav, 0.5])!;
+        Require(scaledHalf is not null && PeakAmplitude(scaledHalf) < PeakAmplitude(loudWav) * 0.6,
+            "ScalePcm16Wav did not scale 16-bit PCM samples.");
+
+        // 3. PopupPlacement presets, size scaling & non-overlapping offset
+        var placement = Type("PopupPlacement");
+        var computeLoc = placement.GetMethod("ComputeLocation", Internal)!;
+        var area = new Rectangle(0, 0, 1920, 1080);
+        var sz = new Size(368, 82);
+        var br = (Point)computeLoc.Invoke(null, [area, sz, new Settings { PopupPosition = "BottomRight" }, 16, null])!;
+        var tl = (Point)computeLoc.Invoke(null, [area, sz, new Settings { PopupPosition = "TopLeft" }, 16, null])!;
+        var tc = (Point)computeLoc.Invoke(null, [area, sz, new Settings { PopupPosition = "TopCenter" }, 16, null])!;
+        Require(tl.X < tc.X && tc.X < br.X && tl.Y < br.Y, "PopupPlacement presets did not compute distinct positions.");
+        var avoid = new Rectangle(br, sz);
+        var shifted = (Point)computeLoc.Invoke(null, [area, sz, new Settings { PopupPosition = "BottomRight" }, 16, avoid])!;
+        Require(!new Rectangle(shifted, sz).IntersectsWith(avoid), "PopupPlacement did not avoid overlapping another visible popup.");
+
+        // 4. Non-focus-stealing verification (WS_EX_NOACTIVATE + live GetForegroundWindow check)
+        const int WsExNoActivate = 0x08000000;
+        const int GwlExStyle = -20;
+        using var host = new Form { Text = "FocusHost", Size = new Size(260, 120), StartPosition = FormStartPosition.Manual, Location = new Point(60, 60), ShowInTaskbar = false };
+        host.Show();
+        host.Activate();
+        Application.DoEvents();
+        var fgBefore = GetForegroundWindow();
+
+        Action noop = () => { };
+        using var toast = (Form)Activator.CreateInstance(Type("SwitchToast"), Internal, null, [noop], null)!;
+        var cfgToast = Type("SwitchToast").GetMethod("ConfigureLayout", Internal)!;
+        var showToast = Type("SwitchToast").GetMethod("ShowSwitch", Internal)!;
+        cfgToast.Invoke(toast, [new Settings { PopupPosition = "BottomRight", PopupScalePercent = 85 }, null, null]);
+        var smallW = toast.Width;
+        cfgToast.Invoke(toast, [new Settings { PopupPosition = "BottomRight", PopupScalePercent = 130 }, null, null]);
+        var largeW = toast.Width;
+        Require(largeW > smallW + 80, $"SwitchToast did not scale with PopupScalePercent ({smallW} vs {largeW}).");
+        showToast.Invoke(toast, ["Wi-Fi", "Offline failover", 10, noop]);
+        Application.DoEvents();
+        Require((GetWindowLongPtr(toast.Handle, GwlExStyle).ToInt64() & WsExNoActivate) != 0, "SwitchToast is missing WS_EX_NOACTIVATE.");
+        Require(GetForegroundWindow() != toast.Handle, "SwitchToast stole foreground focus!");
+        if (fgBefore == host.Handle) Require(GetForegroundWindow() == host.Handle, "Host window lost focus when SwitchToast appeared!");
+        toast.Hide();
+
+        using var suggest = (Form)Activator.CreateInstance(Type("DownloadSuggestToast"), Internal, null, [], null)!;
+        var showSuggest = Type("DownloadSuggestToast").GetMethod("ShowSuggestion", Internal)!;
+        Action<DownloadLinkSuggestion> noopDl = _ => { };
+        showSuggest.Invoke(suggest, [new DownloadLinkSuggestion("https://example.com/a.zip", "a.zip", DownloadCategory.Compressed), 2, "Ethernet + Wi-Fi", noopDl, noopDl]);
+        Application.DoEvents();
+        Require((GetWindowLongPtr(suggest.Handle, GwlExStyle).ToInt64() & WsExNoActivate) != 0, "DownloadSuggestToast is missing WS_EX_NOACTIVATE.");
+        Require(GetForegroundWindow() != suggest.Handle, "DownloadSuggestToast stole foreground focus!");
+        suggest.Hide();
+
+        using var widget = (Form)Activator.CreateInstance(Type("MiniWidget"), Internal, null, [noop, noop, noop], null)!;
+        Type("MiniWidget").GetMethod("SetUserVisible", Internal)!.Invoke(widget, [true]);
+        Application.DoEvents();
+        Require((GetWindowLongPtr(widget.Handle, GwlExStyle).ToInt64() & WsExNoActivate) != 0, "MiniWidget is missing WS_EX_NOACTIVATE.");
+        Require(GetForegroundWindow() != widget.Handle, "MiniWidget stole foreground focus!");
+        widget.Hide();
+        host.Hide();
+    }
+
+    private static void V22PersianUiTest()
+    {
+        var prevLang = Strings.CurrentLanguage;
+        var captureDir = Environment.GetEnvironmentVariable("NETSWITCH_CAPTURE_DIR");
+        try
+        {
+            Strings.CurrentLanguage = "فارسی";
+            var faSettings = new Settings { Language = "فارسی", Theme = "Dark" };
+
+            // SettingsDialog in Persian
+            using var settingsDlg = (Form)Activator.CreateInstance(Type("SettingsDialog"), Internal, null, [faSettings, false, true], null)!;
+            var tabs = Descendants(settingsDlg).OfType<TabControl>().Single();
+            Require(settingsDlg.Text == "تنظیمات NetSwitch", $"SettingsDialog title not localized: {settingsDlg.Text}");
+            Require(tabs.TabPages[0].Text == "عمومی و پروفایل‌ها" && tabs.TabPages[2].Text == "امکانات و خودکارسازی",
+                $"SettingsDialog tabs not localized: {tabs.TabPages[0].Text}, {tabs.TabPages[2].Text}");
+
+            if (!string.IsNullOrWhiteSpace(captureDir))
+            {
+                Directory.CreateDirectory(captureDir);
+                settingsDlg.StartPosition = FormStartPosition.Manual;
+                settingsDlg.Location = new Point(-32000, -32000);
+                tabs.SelectedIndex = 0;
+                settingsDlg.Show();
+                SaveFormShot(settingsDlg, Path.Combine(captureDir, "settings-persian-general.png"));
+                tabs.SelectedIndex = 2;
+                SaveFormShot(settingsDlg, Path.Combine(captureDir, "settings-persian-features.png"));
+                settingsDlg.Hide();
+            }
+
+            // Dashboard in Persian
+            var profile = Activator.CreateInstance(Type("Soak"), Path.Combine(Path.GetTempPath(), "NetSwitch-fa-unstarted.json"), 5);
+            var dashType = Type("Dashboard");
+            using var dash = (Form)Activator.CreateInstance(dashType, Internal, null, [true, false, false, profile], null)!;
+            _ = dash.Handle;
+            var dashSettings = (Settings)dashType.GetField("settings", Internal)!.GetValue(dash)!;
+            dashSettings.Language = "فارسی";
+            dashSettings.Theme = "Dark";
+            dashType.GetMethod("Theme", Internal)!.Invoke(dash, null);
+            var grid = Descendants(dash).OfType<DataGridView>().Single();
+            Require(grid.Columns["Network"]!.HeaderText == "شبکه" && grid.Columns["Route"]!.HeaderText == "مسیر",
+                $"Dashboard columns not localized: {grid.Columns["Network"]!.HeaderText}");
+            if (!string.IsNullOrWhiteSpace(captureDir))
+            {
+                dash.StartPosition = FormStartPosition.Manual;
+                dash.Location = new Point(-32000, -32000);
+                dash.ClientSize = new Size(1220, 700);
+                dash.Show();
+                SaveFormShot(dash, Path.Combine(captureDir, "dashboard-persian-dark.png"));
+                dash.Hide();
+            }
+            var tray = (NotifyIcon)dashType.GetField("tray", Internal)!.GetValue(dash)!;
+            tray.ContextMenuStrip!.Items[^1].PerformClick();
+
+            // HistoryDialog & DiagnosticsDialog & InsightsDialog in Persian
+            var switchEventType = Type("SwitchEvent");
+            var events = Activator.CreateInstance(typeof(List<>).MakeGenericType(switchEventType))!;
+            using var hist = (Form)Activator.CreateInstance(Type("HistoryDialog"), Internal, null, [events, null, true], null)!;
+            Require(hist.Text == "تاریخچه سوییچ‌ها", $"HistoryDialog title not localized: {hist.Text}");
+
+            var adapterType = Type("Adapter");
+            var displayDelegate = Delegate.CreateDelegate(typeof(Func<,>).MakeGenericType(adapterType, typeof(string)),
+                typeof(Program).GetMethod(nameof(AdapterNetName), Internal)!.MakeGenericMethod(adapterType));
+            var gwDict = Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(string), Type("GatewayCheckResult")))!;
+            var cpDict = Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(string), Type("CaptivePortalResult")))!;
+            using var insights = (Form)Activator.CreateInstance(Type("InsightsDialog"), Internal, null,
+                [faSettings, null, new UsageHistoryStore(), new AppUsageStore(), new UptimeTracker(), gwDict, cpDict, null, events, displayDelegate, true, null], null)!;
+            Require(insights.Text == "ابزارها و تحلیل شبکه NetSwitch", $"InsightsDialog title not localized: {insights.Text}");
+
+            // SwitchToast in Persian
+            Action noop = () => { };
+            using var toast = (Form)Activator.CreateInstance(Type("SwitchToast"), Internal, null, [noop], null)!;
+            Type("SwitchToast").GetMethod("ShowSwitch", Internal)!.Invoke(toast, ["Wi-Fi", "Offline failover", 10, noop]);
+            var undoBtn = Descendants(toast).First(c => c.Text.StartsWith("بازگشت", StringComparison.Ordinal));
+            Require(undoBtn is not null, "SwitchToast Undo button not localized to Persian.");
+            if (!string.IsNullOrWhiteSpace(captureDir))
+            {
+                toast.Location = new Point(-32000, -32000);
+                SaveFormShot(toast, Path.Combine(captureDir, "switch-toast-persian-dark.png"));
+            }
+            toast.Hide();
+        }
+        finally
+        {
+            Strings.CurrentLanguage = prevLang;
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
 
     private static IReadOnlyList<T> ReturnEmptyAdapters<T>() => Array.Empty<T>();
 

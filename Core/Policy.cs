@@ -114,6 +114,14 @@ public sealed record Settings
     [Browsable(false)] public bool MiniWidgetEdgeSnap { get; set; } = true;
     [Browsable(false)] public bool MiniWidgetHideFullscreen { get; set; } = true;
     [Browsable(false)] public bool SoundAlertsEnabled { get; set; } = true;
+    [Browsable(false)] public string DisconnectSound { get; set; } = "SoftChime";
+    [Browsable(false)] public string DisconnectSoundPath { get; set; } = "";
+    [Browsable(false)] public int SoundVolumePercent { get; set; } = 70;
+    [Browsable(false)] public string PopupPosition { get; set; } = "BottomRight";
+    [Browsable(false)] public string PopupSize { get; set; } = "Medium";
+    [Browsable(false)] public int PopupScalePercent { get; set; } = 100;
+    [Browsable(false)] public int? PopupCustomX { get; set; } = null;
+    [Browsable(false)] public int? PopupCustomY { get; set; } = null;
     [Browsable(false)] public bool QuietMode { get; set; } = false;
     [Browsable(false)] public bool MultiWanDownloaderEnabled { get; set; } = true;
     [Browsable(false)] public bool DownloadSuggestionEnabled { get; set; } = true;

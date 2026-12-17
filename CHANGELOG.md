@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.2.0 — 2026-12-17
+
+### Complete Persian Localization, Configurable Disconnect Sound & Volume, Resizable/Repositionable Non-Focus-Stealing Popups, and Bug Fixes
+- **100% Complete Persian (`فارسی`) Localization (`Core/Localization.cs`, all Forms & Controls)**: Translated every screen, tab, column header, badge, hero metric, latency chart, alert banner, tray menu, tray flyout, mini widget, toast popup, Settings dialog (4 tabs), Insights dialog (5 tabs), Diagnostics dialog, History dialog, and Multi-WAN Download Manager. Canonical keys are preserved internally so badge colors and DNS/category filters stay accurate in Persian.
+- **Configurable Disconnect Sound & Adjustable Volume (`App/SystemIntegration.cs`, `App/SettingsDialog.cs`, `App/Dashboard.cs`)**:
+  - Choose from 5 built-in synthesized PCM alert tones (*Soft Chime*, *Double Beep*, *Alert Pulse*, *Radar Ping*, *Urgent Tone*), pick your own **Custom `.wav` file**, or mute disconnect alerts independently (*Silent / None*).
+  - Adjust master alert **Volume (`0–100%`)** with a new custom **`FluentSlider`** control and live **Test Sound** button; custom 16-bit PCM WAV files are smoothly volume-scaled in memory.
+  - Now triggers disconnect audio immediately when the active connection drops (not only when all adapters go offline), with 3-second debounce to prevent duplicate chimes during emergency failover.
+- **Non-Focus-Stealing, Repositionable & Resizable Popups (`App/SwitchToast.cs`, `App/DownloadSuggestToast.cs`, `App/MiniWidget.cs`)**:
+  - Hardened `SwitchToast`, `DownloadSuggestToast`, and `MiniWidget` with Win32 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST`, `ShowWithoutActivation => true`, `WM_MOUSEACTIVATE -> MA_NOACTIVATE`, and `SetWindowPos(..., SWP_NOACTIVATE | SWP_SHOWWINDOW)` so popups and widgets **never steal focus** from games, browsers, or active apps.
+  - Added configurable **Popup Position** (*Bottom-Right*, *Bottom-Left*, *Top-Right*, *Top-Left*, *Top-Center*, *Bottom-Center*, or *Custom*), **Popup Size** (*Compact / Medium / Large* + fine `80–150%` scale slider), direct **drag-to-move** with automatic custom position saving, hover/drag countdown pause, non-overlapping dual-toast offset, and an interactive **Preview Popup** button in Settings.
+- **Stability & Bug Fixes**:
+  - Fixed GDI `Font` leaks in `SettingsDialog`, `HistoryDialog`, `DiagnosticsDialog`, and `Dashboard`, plus control disposal leaks in `DownloadManagerDialog` bonding chips and `InsightsDialog` uptime cards.
+  - Fixed `Dashboard.Open()` preserving maximized window state when restoring from tray, and live Theme/Language sync to an already-open `DownloadManagerDialog`.
+  - Fixed `MultiWanDownloadManager` persisting `Slow Mode` to settings and retrying `.netswitch.part` file deletion cleanly after cancelling an active download.
+
 ## v2.1.0 — 2026-12-17
 
 ### Multi-WAN Bonded Download Accelerator (Plexo Engine) & Download Manager

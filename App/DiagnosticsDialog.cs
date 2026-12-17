@@ -20,15 +20,15 @@ internal sealed class DiagnosticsDialog : Form
     private readonly StatusPill criticalPill = new();
     private readonly StatusPill warningPill = new();
     private readonly StatusPill infoPill = new();
-    private readonly RoundedButton applyFixButton = new() { Text = "Apply Recommended Fixes", Variant = ButtonVariant.Primary, Visible = false };
+    private readonly RoundedButton applyFixButton = new() { Text = Strings.T("Apply Recommended Fixes"), Variant = ButtonVariant.Primary, Visible = false };
 
     private readonly SmoothGrid findingsGrid = new() { Dock = DockStyle.Fill };
     private readonly ComboBox adapterPicker = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
     private readonly Label adapterSummary = new() { Dock = DockStyle.Fill, AutoEllipsis = true };
     private readonly SmoothGrid probesGrid = new() { Dock = DockStyle.Fill };
     private readonly SmoothGrid routesGrid = new() { Dock = DockStyle.Fill };
-    private readonly RoundedButton runCheckButton = new() { Text = "Run Fresh Check", Variant = ButtonVariant.Primary };
-    private readonly RoundedButton publicIpButton = new() { Text = "Check Public IP" };
+    private readonly RoundedButton runCheckButton = new() { Text = Strings.T("Run Fresh Check"), Variant = ButtonVariant.Primary };
+    private readonly RoundedButton publicIpButton = new() { Text = Strings.T("Check Public IP") };
     private readonly Label footerStatus = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
 
     private MonitorSnapshot? currentSnapshot;
@@ -38,6 +38,8 @@ internal sealed class DiagnosticsDialog : Form
     private string suggestedSummary = "";
     private string? preferredAdapterId;
     private readonly Font boldCellFont = new("Segoe UI Semibold", 9f);
+    private readonly Font sectionLabelFont = new("Segoe UI Semibold", 8.25f);
+    private readonly Font adapterSummaryFont = new("Segoe UI", 8.5f);
     private readonly Font badgeFont = new("Segoe UI Semibold", 8.25f);
     private readonly Icon? dialogIcon;
 
@@ -66,7 +68,7 @@ internal sealed class DiagnosticsDialog : Form
         dialogIcon = BrandIcons.LoadAppIcon();
         if (dialogIcon is not null) Icon = dialogIcon;
 
-        Text = "NetSwitch Diagnostics & Health Inspector";
+        Text = Strings.T("NetSwitch Diagnostics & Health Inspector");
         Font = new("Segoe UI", 9.25f);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
@@ -116,8 +118,8 @@ internal sealed class DiagnosticsDialog : Form
 
         // Fluent TabControl (zero white Win32 borders)
         var tabs = new FluentTabControl { Dock = DockStyle.Fill };
-        var healthTab = new TabPage("Health & Live Probes") { Padding = new(2, 10, 2, 2), BackColor = palette.Canvas, ForeColor = palette.TextPrimary };
-        var routesTab = new TabPage("Windows Routing Table") { Padding = new(2, 10, 2, 2), BackColor = palette.Canvas, ForeColor = palette.TextPrimary };
+        var healthTab = new TabPage(Strings.T("Health & Live Probes")) { Padding = new(2, 10, 2, 2), BackColor = palette.Canvas, ForeColor = palette.TextPrimary };
+        var routesTab = new TabPage(Strings.T("Windows Routing Table")) { Padding = new(2, 10, 2, 2), BackColor = palette.Canvas, ForeColor = palette.TextPrimary };
 
         var healthLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
         healthLayout.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 24)));
@@ -127,15 +129,15 @@ internal sealed class DiagnosticsDialog : Form
 
         healthLayout.Controls.Add(new Label
         {
-            Text = "AUTOMATED DIAGNOSTICS & RECOMMENDATIONS",
+            Text = Strings.T("AUTOMATED DIAGNOSTICS & RECOMMENDATIONS"),
             UseMnemonic = false,
-            Dock = DockStyle.Fill, Font = new("Segoe UI Semibold", 8.25f),
+            Dock = DockStyle.Fill, Font = sectionLabelFont,
             ForeColor = palette.TextSecondary, TextAlign = ContentAlignment.BottomLeft
         });
 
-        findingsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Severity", HeaderText = "Severity", FillWeight = 15, SortMode = DataGridViewColumnSortMode.NotSortable });
-        findingsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Finding", HeaderText = "Finding", FillWeight = 30, SortMode = DataGridViewColumnSortMode.NotSortable });
-        findingsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Detail", HeaderText = "Detail & Recommendation", FillWeight = 55, SortMode = DataGridViewColumnSortMode.NotSortable });
+        findingsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Severity", HeaderText = Strings.T("Severity"), FillWeight = 15, SortMode = DataGridViewColumnSortMode.NotSortable });
+        findingsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Finding", HeaderText = Strings.T("Finding"), FillWeight = 30, SortMode = DataGridViewColumnSortMode.NotSortable });
+        findingsGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Detail", HeaderText = Strings.T("Detail & Recommendation"), FillWeight = 55, SortMode = DataGridViewColumnSortMode.NotSortable });
         findingsGrid.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
         findingsGrid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
         findingsGrid.CellPainting += PaintFindingsCell;
@@ -150,7 +152,7 @@ internal sealed class DiagnosticsDialog : Form
         adapterLayout.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 32)));
         adapterLayout.RowStyles.Add(new(SizeType.Percent, 100));
         var pickerRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = new(0), Padding = new(0), BackColor = palette.Surface };
-        pickerRow.Controls.Add(new Label { Text = "Inspect Connection:", AutoSize = true, Margin = new(0, 5, 8, 0), Font = new("Segoe UI Semibold", 9f), ForeColor = palette.TextPrimary });
+        pickerRow.Controls.Add(new Label { Text = Strings.T("Inspect Connection:"), AutoSize = true, Margin = new(0, 5, 8, 0), Font = boldCellFont, ForeColor = palette.TextPrimary });
         adapterPicker.DrawMode = DrawMode.OwnerDrawFixed;
         adapterPicker.ItemHeight = ThemePalette.Scale(this, 22);
         adapterPicker.DrawItem += (_, args) =>
@@ -166,18 +168,18 @@ internal sealed class DiagnosticsDialog : Form
         adapterPicker.SelectedIndexChanged += (_, _) => PopulateSelectedAdapter();
         pickerRow.Controls.Add(adapterPicker);
         adapterLayout.Controls.Add(pickerRow);
-        adapterSummary.Font = new("Segoe UI", 8.5f);
+        adapterSummary.Font = adapterSummaryFont;
         adapterLayout.Controls.Add(adapterSummary);
         adapterCard.Controls.Add(adapterLayout);
         healthLayout.Controls.Add(adapterCard);
 
-        probesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Target", HeaderText = "HTTPS Target", FillWeight = 28, SortMode = DataGridViewColumnSortMode.NotSortable });
-        probesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "IP", HeaderText = "IP Address", FillWeight = 16, SortMode = DataGridViewColumnSortMode.NotSortable });
-        probesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Family", HeaderText = "Family", FillWeight = 9, SortMode = DataGridViewColumnSortMode.NotSortable });
+        probesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Target", HeaderText = Strings.T("HTTPS Target"), FillWeight = 28, SortMode = DataGridViewColumnSortMode.NotSortable });
+        probesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "IP", HeaderText = Strings.T("IP Address"), FillWeight = 16, SortMode = DataGridViewColumnSortMode.NotSortable });
+        probesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Family", HeaderText = Strings.T("Family"), FillWeight = 9, SortMode = DataGridViewColumnSortMode.NotSortable });
         probesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Tcp", HeaderText = "TCP", FillWeight = 9, SortMode = DataGridViewColumnSortMode.NotSortable });
         probesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Https", HeaderText = "HTTPS", FillWeight = 10, SortMode = DataGridViewColumnSortMode.NotSortable });
         probesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Rtt", HeaderText = "RTT", FillWeight = 10, SortMode = DataGridViewColumnSortMode.NotSortable });
-        probesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Detail", HeaderText = "Detail", FillWeight = 28, SortMode = DataGridViewColumnSortMode.NotSortable });
+        probesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Detail", HeaderText = Strings.T("Detail"), FillWeight = 28, SortMode = DataGridViewColumnSortMode.NotSortable });
         probesGrid.RowTemplate.Height = ThemePalette.Scale(this, 34);
         probesGrid.CellPainting += PaintProbeCell;
         var probesCard = new CardPanel { Dock = DockStyle.Fill, Padding = new(8), Margin = new(0) };
@@ -188,13 +190,13 @@ internal sealed class DiagnosticsDialog : Form
         healthTab.Controls.Add(healthLayout);
         tabs.TabPages.Add(healthTab);
 
-        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Adapter", HeaderText = "Adapter", FillWeight = 24, SortMode = DataGridViewColumnSortMode.NotSortable });
-        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Family", HeaderText = "Family", FillWeight = 10, SortMode = DataGridViewColumnSortMode.NotSortable });
-        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Gateway", HeaderText = "Gateway", FillWeight = 20, SortMode = DataGridViewColumnSortMode.NotSortable });
-        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "IfMetric", HeaderText = "Interface Metric", FillWeight = 13, SortMode = DataGridViewColumnSortMode.NotSortable });
-        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Auto", HeaderText = "Auto Metric", FillWeight = 11, SortMode = DataGridViewColumnSortMode.NotSortable });
-        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "RouteMetric", HeaderText = "Route Metric", FillWeight = 11, SortMode = DataGridViewColumnSortMode.NotSortable });
-        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Effective", HeaderText = "Effective", FillWeight = 11, SortMode = DataGridViewColumnSortMode.NotSortable });
+        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Adapter", HeaderText = Strings.T("Adapter"), FillWeight = 24, SortMode = DataGridViewColumnSortMode.NotSortable });
+        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Family", HeaderText = Strings.T("Family"), FillWeight = 10, SortMode = DataGridViewColumnSortMode.NotSortable });
+        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Gateway", HeaderText = Strings.T("Gateway"), FillWeight = 20, SortMode = DataGridViewColumnSortMode.NotSortable });
+        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "IfMetric", HeaderText = Strings.T("Interface Metric"), FillWeight = 13, SortMode = DataGridViewColumnSortMode.NotSortable });
+        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Auto", HeaderText = Strings.T("Auto Metric"), FillWeight = 11, SortMode = DataGridViewColumnSortMode.NotSortable });
+        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "RouteMetric", HeaderText = Strings.T("Route Metric"), FillWeight = 11, SortMode = DataGridViewColumnSortMode.NotSortable });
+        routesGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = "Effective", HeaderText = Strings.T("Effective"), FillWeight = 11, SortMode = DataGridViewColumnSortMode.NotSortable });
         routesGrid.RowTemplate.Height = ThemePalette.Scale(this, 34);
         var routesCard = new CardPanel { Dock = DockStyle.Fill, Padding = new(8) };
         routesCard.ApplyTheme(palette);
@@ -213,11 +215,11 @@ internal sealed class DiagnosticsDialog : Form
         var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, Margin = new(0) };
         runCheckButton.Click += async (_, _) => await RunFreshCheck();
         publicIpButton.Click += async (_, _) => await CheckPublicIps();
-        var copyButton = new RoundedButton { Text = "Copy Report" };
+        var copyButton = new RoundedButton { Text = Strings.T("Copy Report") };
         copyButton.Click += (_, _) => CopyReport();
-        var exportButton = new RoundedButton { Text = "Export JSON…" };
+        var exportButton = new RoundedButton { Text = Strings.T("Export JSON…") };
         exportButton.Click += (_, _) => ExportJson();
-        var closeButton = new RoundedButton { Text = "Close", DialogResult = DialogResult.OK };
+        var closeButton = new RoundedButton { Text = Strings.T("Close"), DialogResult = DialogResult.OK };
         foreach (var btn in new[] { runCheckButton, publicIpButton, copyButton, exportButton, closeButton })
         {
             btn.ApplyTheme(palette);
@@ -268,12 +270,12 @@ internal sealed class DiagnosticsDialog : Form
     {
         if (currentSnapshot is null)
         {
-            criticalPill.SetState("0 Critical", palette.TextSecondary, palette.SurfaceAlt);
-            warningPill.SetState("0 Warnings", palette.TextSecondary, palette.SurfaceAlt);
-            infoPill.SetState("Ready", palette.Accent, palette.AccentSoft);
+            criticalPill.SetState(Strings.F("{0} Critical", 0), palette.TextSecondary, palette.SurfaceAlt);
+            warningPill.SetState(Strings.F("{0} Warnings", 0), palette.TextSecondary, palette.SurfaceAlt);
+            infoPill.SetState(Strings.T("Ready"), palette.Accent, palette.AccentSoft);
             applyFixButton.Visible = false;
-            findingsGrid.EmptyMessage = "No snapshot yet — click Run Fresh Check to analyze your connections.";
-            footerStatus.Text = "No snapshot yet. Click Run Fresh Check to inspect live connections.";
+            findingsGrid.EmptyMessage = Strings.T("No snapshot yet — click Run Fresh Check to analyze your connections.");
+            footerStatus.Text = Strings.T("No snapshot yet. Click Run Fresh Check to inspect live connections.");
             return;
         }
 
@@ -307,9 +309,9 @@ internal sealed class DiagnosticsDialog : Form
         var critCount = currentFindings.Count(f => f.Severity == DiagnosticSeverity.Critical);
         var warnCount = currentFindings.Count(f => f.Severity == DiagnosticSeverity.Warning);
         var infoCount = currentFindings.Count(f => f.Severity == DiagnosticSeverity.Info);
-        criticalPill.SetState($"{critCount} Critical", critCount > 0 ? palette.Danger : palette.TextSecondary, critCount > 0 ? palette.DangerSoft : palette.SurfaceAlt);
-        warningPill.SetState($"{warnCount} Warnings", warnCount > 0 ? palette.Warning : palette.TextSecondary, warnCount > 0 ? palette.WarningSoft : palette.SurfaceAlt);
-        infoPill.SetState($"{infoCount} Info", palette.Accent, palette.AccentSoft);
+        criticalPill.SetState(Strings.F("{0} Critical", critCount), critCount > 0 ? palette.Danger : palette.TextSecondary, critCount > 0 ? palette.DangerSoft : palette.SurfaceAlt);
+        warningPill.SetState(Strings.F("{0} Warnings", warnCount), warnCount > 0 ? palette.Warning : palette.TextSecondary, warnCount > 0 ? palette.WarningSoft : palette.SurfaceAlt);
+        infoPill.SetState(Strings.F("{0} Info", infoCount), palette.Accent, palette.AccentSoft);
 
         findingsGrid.Rows.Clear();
         foreach (var finding in currentFindings)
@@ -342,18 +344,18 @@ internal sealed class DiagnosticsDialog : Form
                 route.Key.Family == 2 ? "IPv4" : "IPv6",
                 route.Key.Gateway,
                 route.InterfaceMetric,
-                route.AutomaticMetric ? "Auto" : "Manual",
+                route.AutomaticMetric ? Strings.T("Auto") : Strings.T("Manual"),
                 route.Metric,
                 (ulong)route.InterfaceMetric + route.Metric);
         }
 
-        footerStatus.Text = $"{currentFindings.Count} finding(s) • {currentRoutes.Count} default route(s) • {currentSnapshot.RouteStatus}";
+        footerStatus.Text = Strings.F("{0} finding(s) • {1} default route(s) • {2}", currentFindings.Count, currentRoutes.Count, currentSnapshot.RouteStatus);
     }
 
     private void ApplyRecommendedFixes()
     {
         if (suggestedSettings is null || onApplyTuning is null) return;
-        if (MessageBox.Show(this, $"Apply recommended tuning?\n\n{suggestedSummary}", "Apply Recommended Fixes",
+        if (MessageBox.Show(this, Strings.F("Apply recommended tuning?\n\n{0}", suggestedSummary), Strings.T("Apply Recommended Fixes"),
             MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
@@ -374,7 +376,7 @@ internal sealed class DiagnosticsDialog : Form
         probesGrid.Rows.Clear();
         if (currentSnapshot is null || adapterPicker.SelectedItem is not AdapterChoice choice)
         {
-            adapterSummary.Text = "Select a connection to inspect its addresses, routes, and live HTTPS probes.";
+            adapterSummary.Text = Strings.T("Select a connection to inspect its addresses, routes, and live HTTPS probes.");
             return;
         }
         var item = currentSnapshot.Networks.FirstOrDefault(n => n.Adapter.Id == choice.Id);
@@ -406,14 +408,14 @@ internal sealed class DiagnosticsDialog : Form
             probesGrid.Rows[idx].Tag = probe;
         }
         probesGrid.EmptyMessage = !a.Eligible
-            ? "Adapter is disconnected or has no default route."
-            : "No probe results yet. Click Run Fresh Check.";
+            ? Strings.T("Adapter is disconnected or has no default route.")
+            : Strings.T("No probe results yet. Click Run Fresh Check.");
     }
 
     private async Task CheckPublicIps()
     {
         publicIpButton.Enabled = false;
-        footerStatus.Text = "Checking direct and system/proxy public exit IP…";
+        footerStatus.Text = Strings.T("Checking direct and system/proxy public exit IP…");
         try
         {
             var selectedAdapter = currentSnapshot is not null && adapterPicker.SelectedItem is AdapterChoice choice
@@ -437,13 +439,13 @@ internal sealed class DiagnosticsDialog : Form
     private async Task RunFreshCheck()
     {
         runCheckButton.Enabled = false;
-        footerStatus.Text = "Running live network probes and route scan…";
+        footerStatus.Text = Strings.T("Running live network probes and route scan…");
         try
         {
             currentSnapshot = await refreshSnapshot();
             LoadRoutesSafe();
             PopulateAll();
-            footerStatus.Text = $"Fresh diagnostic completed at {DateTimeOffset.Now:HH:mm:ss}.";
+            footerStatus.Text = Strings.F("Fresh diagnostic completed at {0}.", DateTimeOffset.Now.ToString("HH:mm:ss"));
         }
         catch (Exception error)
         {
@@ -532,7 +534,7 @@ internal sealed class DiagnosticsDialog : Form
             DiagnosticSeverity.Warning => (palette.WarningSoft, palette.Warning),
             _ => (palette.AccentSoft, palette.Accent)
         };
-        UiDraw.DrawBadge(e.Graphics!, e.CellBounds, finding.Severity.ToString(), badgeFont, fill, fg);
+        UiDraw.DrawBadge(e.Graphics!, e.CellBounds, Strings.T(finding.Severity.ToString()), badgeFont, fill, fg);
         e.Handled = true;
     }
 
@@ -541,12 +543,12 @@ internal sealed class DiagnosticsDialog : Form
         if (e.RowIndex < 0 || e.ColumnIndex is not (3 or 4) || probesGrid.Rows[e.RowIndex].Tag is not ProbeEndpointSnapshot probe) return;
         e.PaintBackground(e.ClipBounds, (e.State & DataGridViewElementStates.Selected) != 0);
         var ok = e.ColumnIndex == 3 ? probe.Tcp : probe.Https;
-        UiDraw.DrawBadge(e.Graphics!, e.CellBounds, ok ? "OK" : "Fail", badgeFont,
+        UiDraw.DrawBadge(e.Graphics!, e.CellBounds, Strings.T(ok ? "OK" : "Fail"), badgeFont,
             ok ? palette.SuccessSoft : palette.DangerSoft, ok ? palette.Success : palette.Danger);
         e.Handled = true;
     }
 
-    private static string YesNo(bool? value) => value == true ? "OK" : value == false ? "No" : "—";
+    private static string YesNo(bool? value) => value == true ? Strings.T("OK") : value == false ? Strings.T("No") : "—";
 
     protected override void Dispose(bool disposing)
     {
@@ -554,6 +556,8 @@ internal sealed class DiagnosticsDialog : Form
         {
             dialogIcon?.Dispose();
             boldCellFont.Dispose();
+            sectionLabelFont.Dispose();
+            adapterSummaryFont.Dispose();
             badgeFont.Dispose();
         }
         base.Dispose(disposing);

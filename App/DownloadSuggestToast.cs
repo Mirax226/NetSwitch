@@ -5,22 +5,33 @@ namespace NetSwitch;
 
 internal sealed class DownloadSuggestToast : Form
 {
+    private const int BaseWidth = 404;
+    private const int BaseHeight = 102;
+
     private readonly System.Windows.Forms.Timer countdownTimer = new() { Interval = 100 };
-    private readonly RoundedButton fastButton = new() { Text = "Fast Download", Variant = ButtonVariant.Primary, AutoSize = false };
-    private readonly RoundedButton optionsButton = new() { Text = "Options…", Variant = ButtonVariant.Default, AutoSize = false };
+    private readonly RoundedButton fastButton = new() { Text = Strings.T("Fast Download"), Variant = ButtonVariant.Primary, AutoSize = false };
+    private readonly RoundedButton optionsButton = new() { Text = Strings.T("Options…"), Variant = ButtonVariant.Default, AutoSize = false };
     private readonly RoundedButton closeButton = new() { Text = "×", Variant = ButtonVariant.Ghost, AutoSize = false };
 
-    private readonly Font titleFont = new("Segoe UI Semibold", 9.5f);
-    private readonly Font subFont = new("Segoe UI", 8.25f);
-    private readonly Font badgeFont = new("Segoe UI Semibold", 7.75f);
+    private Font titleFont = new("Segoe UI Semibold", 9.5f);
+    private Font subFont = new("Segoe UI", 8.25f);
+    private Font badgeFont = new("Segoe UI Semibold", 7.75f);
 
     private ThemePalette palette = ThemePalette.DarkTheme;
+    private Settings? layoutSettings;
+    private Rectangle? avoidOtherRect;
+    private Action<Point>? onMoved;
+    private float scaleFactor = 1f;
     private DownloadLinkSuggestion? current;
     private string subtitleText = "";
     private Action<DownloadLinkSuggestion>? onFastDownload;
     private Action<DownloadLinkSuggestion>? onConfigure;
     private int totalMs = 14000;
     private int remainingMs = 14000;
+    private bool dragging;
+    private bool hovered;
+    private bool movedByDrag;
+    private Point dragOffset;
 
     internal DownloadSuggestToast()
     {
@@ -30,7 +41,8 @@ internal sealed class DownloadSuggestToast : Form
         TopMost = true;
         DoubleBuffered = true;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(ThemePalette.Scale(this, 404), ThemePalette.Scale(this, 102));
+        Cursor = Cursors.SizeAll;
+        ClientSize = new Size(ThemePalette.Scale(this, BaseWidth), ThemePalette.Scale(this, BaseHeight));
 
         fastButton.Click += (_, _) =>
         {
@@ -54,6 +66,7 @@ internal sealed class DownloadSuggestToast : Form
 
         countdownTimer.Tick += (_, _) =>
         {
+            if (dragging || hovered) return;
             remainingMs -= countdownTimer.Interval;
             if (remainingMs <= 0)
             {
@@ -70,6 +83,26 @@ internal sealed class DownloadSuggestToast : Form
 
     protected override bool ShowWithoutActivation => true;
 
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= NonActivatingWindow.WsExNoActivate | NonActivatingWindow.WsExToolWindow | NonActivatingWindow.WsExTopMost;
+            return cp;
+        }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == NonActivatingWindow.WmMouseActivate)
+        {
+            m.Result = (IntPtr)NonActivatingWindow.MaNoActivate;
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
@@ -80,11 +113,42 @@ internal sealed class DownloadSuggestToast : Form
     {
         palette = theme;
         BackColor = theme.Surface;
+        fastButton.Text = Strings.T("Fast Download");
+        optionsButton.Text = Strings.T("Options…");
         fastButton.ApplyTheme(theme);
         optionsButton.ApplyTheme(theme);
         closeButton.ApplyTheme(theme);
         LayoutButtons();
         Invalidate();
+    }
+
+    internal void ConfigureLayout(Settings settings, Rectangle? avoidRect = null, Action<Point>? onUserMoved = null)
+    {
+        layoutSettings = settings;
+        avoidOtherRect = avoidRect;
+        onMoved = onUserMoved;
+        ApplyScale(settings.PopupScalePercent);
+    }
+
+    private void ApplyScale(int scalePercent)
+    {
+        var nextFactor = Math.Clamp(scalePercent, 80, 150) / 100f;
+        var nextSize = PopupPlacement.ComputeSize(this, BaseWidth, BaseHeight, scalePercent);
+        if (Math.Abs(scaleFactor - nextFactor) > 0.01f)
+        {
+            scaleFactor = nextFactor;
+            var oldTitle = titleFont;
+            var oldSub = subFont;
+            var oldBadge = badgeFont;
+            titleFont = new Font("Segoe UI Semibold", Math.Clamp(9.5f * scaleFactor, 8f, 14f));
+            subFont = new Font("Segoe UI", Math.Clamp(8.25f * scaleFactor, 7.25f, 12f));
+            badgeFont = new Font("Segoe UI Semibold", Math.Clamp(7.75f * scaleFactor, 7f, 11f));
+            oldTitle.Dispose();
+            oldSub.Dispose();
+            oldBadge.Dispose();
+        }
+        if (ClientSize != nextSize) ClientSize = nextSize;
+        LayoutButtons();
     }
 
     internal void ShowSuggestion(
@@ -97,36 +161,81 @@ internal sealed class DownloadSuggestToast : Form
         current = suggestion;
         onFastDownload = fastAction;
         onConfigure = configureAction;
+        fastButton.Text = Strings.T("Fast Download");
+        optionsButton.Text = Strings.T("Options…");
         subtitleText = activeNetworkCount > 1
-            ? $"Combine {activeNetworkCount} networks • {networksSummary}"
-            : $"Multi-WAN ready • {networksSummary}";
+            ? Strings.F("Combine {0} networks • {1}", activeNetworkCount, networksSummary)
+            : Strings.F("Multi-WAN ready • {0}", networksSummary);
         totalMs = 14000;
         remainingMs = totalMs;
 
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         var pad = ThemePalette.Scale(this, 16);
-        Location = new Point(area.Right - Width - pad, area.Bottom - Height - pad);
+        Location = layoutSettings is not null
+            ? PopupPlacement.ComputeLocation(area, Size, layoutSettings, pad, avoidOtherRect)
+            : new Point(area.Right - Width - pad, area.Bottom - Height - pad);
 
         LayoutButtons();
         countdownTimer.Stop();
         countdownTimer.Start();
-        Show();
+        NonActivatingWindow.ShowNoActivate(this);
         Invalidate();
     }
 
+    private int S(int px) => Math.Max(1, (int)Math.Round(ThemePalette.Scale(this, px) * scaleFactor));
+
     private void LayoutButtons()
     {
-        var pad = ThemePalette.Scale(this, 12);
-        closeButton.Size = new Size(ThemePalette.Scale(this, 24), ThemePalette.Scale(this, 24));
-        closeButton.Location = new Point(Width - closeButton.Width - ThemePalette.Scale(this, 8), ThemePalette.Scale(this, 8));
+        var pad = S(12);
+        closeButton.Size = new Size(S(24), S(24));
+        closeButton.Location = new Point(Width - closeButton.Width - S(8), S(8));
 
-        var btnH = ThemePalette.Scale(this, 28);
-        var btnY = Height - btnH - ThemePalette.Scale(this, 12);
-        fastButton.Size = new Size(ThemePalette.Scale(this, 114), btnH);
+        var btnH = S(28);
+        var btnY = Height - btnH - S(12);
+        fastButton.Size = new Size(S(116), btnH);
         fastButton.Location = new Point(Width - fastButton.Width - pad, btnY);
 
-        optionsButton.Size = new Size(ThemePalette.Scale(this, 82), btnH);
-        optionsButton.Location = new Point(fastButton.Left - optionsButton.Width - ThemePalette.Scale(this, 8), btnY);
+        optionsButton.Size = new Size(S(84), btnH);
+        optionsButton.Location = new Point(fastButton.Left - optionsButton.Width - S(8), btnY);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hovered = true; base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hovered = false; base.OnMouseLeave(e); }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button == MouseButtons.Left)
+        {
+            dragging = true;
+            movedByDrag = false;
+            dragOffset = e.Location;
+        }
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (dragging)
+        {
+            var next = new Point(Left + e.X - dragOffset.X, Top + e.Y - dragOffset.Y);
+            var clamped = ThemePalette.ClampToScreen(new Rectangle(next, Size)).Location;
+            if (clamped != Location)
+            {
+                movedByDrag = true;
+                Location = clamped;
+            }
+        }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (dragging)
+        {
+            dragging = false;
+            if (movedByDrag) onMoved?.Invoke(Location);
+        }
+        base.OnMouseUp(e);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -139,43 +248,39 @@ internal sealed class DownloadSuggestToast : Form
         using (var border = new Pen(palette.BorderHover, 1f))
             g.DrawRectangle(border, rect);
 
-        // Gradient left accent bar (Blue -> Violet Plexo style)
-        var stripeRect = new Rectangle(0, 0, ThemePalette.Scale(this, 4), Height);
+        var stripeRect = new Rectangle(0, 0, S(4), Height);
         using (var stripe = new LinearGradientBrush(stripeRect, palette.Accent, palette.Info, LinearGradientMode.Vertical))
             g.FillRectangle(stripe, stripeRect);
 
-        var leftX = ThemePalette.Scale(this, 14);
-        var topW = Math.Max(80, closeButton.Left - leftX - ThemePalette.Scale(this, 8));
+        var leftX = S(14);
+        var topW = Math.Max(80, closeButton.Left - leftX - S(8));
 
-        // Top line: Category pill + Filename
-        var catText = current?.Category.ToString() ?? "File";
-        var pillW = Math.Min(ThemePalette.Scale(this, 84), TextRenderer.MeasureText(catText, badgeFont).Width + ThemePalette.Scale(this, 14));
-        var pillRect = new Rectangle(leftX, ThemePalette.Scale(this, 12), pillW, ThemePalette.Scale(this, 20));
-        using (var pp = UiDraw.RoundedRect(pillRect, ThemePalette.Scale(this, 10)))
+        var catKey = current?.Category.ToString() ?? "File";
+        var catText = Strings.T(catKey);
+        var pillW = Math.Min(S(88), TextRenderer.MeasureText(catText, badgeFont).Width + S(14));
+        var pillRect = new Rectangle(leftX, S(12), pillW, S(20));
+        using (var pp = UiDraw.RoundedRect(pillRect, S(10)))
         using (var pb = new SolidBrush(palette.AccentSoft))
             g.FillPath(pb, pp);
         TextRenderer.DrawText(g, catText, badgeFont, pillRect, palette.AccentLight,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
-        var nameX = pillRect.Right + ThemePalette.Scale(this, 8);
-        var nameW = Math.Max(60, closeButton.Left - nameX - ThemePalette.Scale(this, 6));
-        TextRenderer.DrawText(g, current?.FileName ?? "Downloadable file detected", titleFont,
-            new Rectangle(nameX, ThemePalette.Scale(this, 10), nameW, ThemePalette.Scale(this, 24)),
+        var nameX = pillRect.Right + S(8);
+        var nameW = Math.Max(60, closeButton.Left - nameX - S(6));
+        TextRenderer.DrawText(g, current?.FileName ?? Strings.T("Downloadable file detected"), titleFont,
+            new Rectangle(nameX, S(10), nameW, S(24)),
             palette.TextPrimary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-        // Subtitle
         TextRenderer.DrawText(g, subtitleText, subFont,
-            new Rectangle(leftX, ThemePalette.Scale(this, 36), topW, ThemePalette.Scale(this, 20)),
+            new Rectangle(leftX, S(36), topW, S(20)),
             palette.TextSecondary, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-        // Left hint beside buttons
-        var hintW = Math.Max(40, optionsButton.Left - leftX - ThemePalette.Scale(this, 8));
-        TextRenderer.DrawText(g, "Plexo Multi-WAN", badgeFont,
+        var hintW = Math.Max(40, optionsButton.Left - leftX - S(8));
+        TextRenderer.DrawText(g, Strings.T("Plexo Multi-WAN"), badgeFont,
             new Rectangle(leftX, fastButton.Top, hintW, fastButton.Height),
             palette.TextMuted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-        // Bottom countdown bar
-        var barH = Math.Max(3, ThemePalette.Scale(this, 3));
+        var barH = Math.Max(3, S(3));
         var progress = totalMs > 0 ? Math.Clamp((float)remainingMs / totalMs, 0f, 1f) : 0f;
         var barW = (int)Math.Round(Width * progress);
         if (barW > 0)

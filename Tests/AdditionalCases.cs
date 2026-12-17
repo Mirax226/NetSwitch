@@ -4,6 +4,53 @@ internal static class AdditionalCases
 {
     internal static IEnumerable<(string, Action)> Build()
     {
+        yield return ("Localization covers Persian keys, formatting, and English fallback", () =>
+        {
+            var prev = Strings.CurrentLanguage;
+            try
+            {
+                Strings.CurrentLanguage = "فارسی";
+                Require(Strings.IsPersian);
+                Require(Strings.T("Settings") == "تنظیمات");
+                Require(Strings.T("Download Manager") == "مدیریت دانلود");
+                Require(Strings.T("DISCONNECT SOUND & VOLUME") == "صدای قطع اتصال و تنظیم ولوم");
+                Require(Strings.T("POPUP POSITION & SIZE") == "موقعیت و اندازه پاپ‌آپ‌ها (بدون تغییر فوکوس)");
+                Require(Strings.F("Switched to {0}", "Wi-Fi") == "سوییچ به Wi-Fi");
+                Require(Strings.F("Undo ({0}s)", 8) == "بازگشت (8ث)");
+                Require(Strings.T("UntranslatedKeyXYZ") == "UntranslatedKeyXYZ");
+
+                Strings.CurrentLanguage = "English";
+                Require(!Strings.IsPersian);
+                Require(Strings.T("Settings") == "Settings");
+                Require(Strings.F("Switched to {0}", "Wi-Fi") == "Switched to Wi-Fi");
+            }
+            finally
+            {
+                Strings.CurrentLanguage = prev;
+            }
+        });
+        yield return ("Settings v2.2 sound and popup properties have safe defaults and DeepCopy cleanly", () =>
+        {
+            var original = new Settings
+            {
+                DisconnectSound = "RadarPing",
+                DisconnectSoundPath = @"C:\sounds\alert.wav",
+                SoundVolumePercent = 85,
+                PopupPosition = "TopLeft",
+                PopupSize = "Large",
+                PopupScalePercent = 125,
+                PopupCustomX = 120,
+                PopupCustomY = 80
+            };
+            var copy = original.DeepCopy();
+            Require(copy.DisconnectSound == "RadarPing" && copy.DisconnectSoundPath == @"C:\sounds\alert.wav");
+            Require(copy.SoundVolumePercent == 85 && copy.PopupPosition == "TopLeft");
+            Require(copy.PopupSize == "Large" && copy.PopupScalePercent == 125);
+            Require(copy.PopupCustomX == 120 && copy.PopupCustomY == 80);
+            var def = new Settings();
+            Require(def.DisconnectSound == "SoftChime" && def.SoundVolumePercent == 70);
+            Require(def.PopupPosition == "BottomRight" && def.PopupSize == "Medium" && def.PopupScalePercent == 100);
+        });
         yield return ("Quality smooths direct measurements and redistributes absent speed", () =>
         {
             var window = new QualityWindow("a");
