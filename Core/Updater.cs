@@ -38,10 +38,64 @@ public static class AppVersion
 
 public static partial class UpdateSourceParser
 {
+    public const string DefaultUpdateSourceUrl =
+        "https://drive.usercontent.google.com/download?id=1kzSK30Ty5ATLH7qwJUFugQstRp4PHqQ0&export=download&confirm=t";
+
     private static readonly Regex RepoShorthandRegex = MyRepoShorthandRegex();
     private static readonly Regex GitHubUrlRegex = MyGitHubUrlRegex();
+    private static readonly Regex DriveFilePathRegex = MyDriveFilePathRegex();
+    private static readonly Regex DriveQueryIdRegex = MyDriveQueryIdRegex();
+    private static readonly Regex DriveFormActionRegex = MyDriveFormActionRegex();
+    private static readonly Regex DriveHiddenInputRegex = MyDriveHiddenInputRegex();
     private static readonly Regex LocalPackageRegex = MyLocalPackageRegex();
     private static readonly Regex HexSha256Regex = MyHexSha256Regex();
+
+    public static string ResolveEffectiveSource(string? configured) =>
+        string.IsNullOrWhiteSpace(configured) ? DefaultUpdateSourceUrl : configured.Trim();
+
+    public static bool TryExtractGoogleDriveFileId(string? url, out string fileId)
+    {
+        fileId = "";
+        if (string.IsNullOrWhiteSpace(url)) return false;
+        var trimmed = url.Trim();
+        if (!trimmed.Contains("drive.google.com", StringComparison.OrdinalIgnoreCase) &&
+            !trimmed.Contains("drive.usercontent.google.com", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var pathMatch = DriveFilePathRegex.Match(trimmed);
+        if (pathMatch.Success) { fileId = pathMatch.Groups[1].Value; return true; }
+
+        var queryMatch = DriveQueryIdRegex.Match(trimmed);
+        if (queryMatch.Success) { fileId = queryMatch.Groups[1].Value; return true; }
+
+        return false;
+    }
+
+    public static string NormalizeDownloadUrl(string url) =>
+        TryExtractGoogleDriveFileId(url, out var fileId)
+            ? $"https://drive.usercontent.google.com/download?id={Uri.EscapeDataString(fileId)}&export=download&confirm=t"
+            : url.Trim();
+
+    public static string? TryExtractDriveConfirmUrl(string? html, Uri? baseUri)
+    {
+        if (string.IsNullOrWhiteSpace(html)) return null;
+        var formMatch = DriveFormActionRegex.Match(html);
+        if (!formMatch.Success) return null;
+        var action = System.Net.WebUtility.HtmlDecode(formMatch.Groups[1].Value);
+        if (!Uri.TryCreate(baseUri, action, out var actionUri)) return null;
+
+        var pairs = new List<string>();
+        foreach (Match m in DriveHiddenInputRegex.Matches(html))
+        {
+            var name = System.Net.WebUtility.HtmlDecode(m.Groups["n"].Value);
+            var val = System.Net.WebUtility.HtmlDecode(m.Groups["v"].Value);
+            if (!string.IsNullOrWhiteSpace(name))
+                pairs.Add($"{Uri.EscapeDataString(name)}={Uri.EscapeDataString(val)}");
+        }
+        if (pairs.Count == 0) return actionUri.ToString();
+        var sep = string.IsNullOrEmpty(actionUri.Query) ? "?" : "&";
+        return actionUri + sep + string.Join("&", pairs);
+    }
 
     public static (string Kind, string Resolved) NormalizeEndpoint(string? source)
     {
@@ -71,6 +125,9 @@ public static partial class UpdateSourceParser
             return ("GitHubReleases", $"https://api.github.com/repos/{owner}/{repo}/releases/latest");
         }
 
+        if (TryExtractGoogleDriveFileId(raw, out _))
+            return ("CustomManifest", NormalizeDownloadUrl(raw));
+
         if (Uri.TryCreate(raw, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http")
         {
             if (uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase) &&
@@ -85,6 +142,7 @@ public static partial class UpdateSourceParser
     public static UpdateReleaseInfo? ParseGitHubReleaseJson(string json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
+        json = json.TrimStart('\uFEFF');
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         var tag = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() : null;
@@ -133,6 +191,7 @@ public static partial class UpdateSourceParser
     public static UpdateReleaseInfo? ParseCustomManifestJson(string json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
+        json = json.TrimStart('\uFEFF');
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
 
@@ -209,6 +268,18 @@ public static partial class UpdateSourceParser
 
     [GeneratedRegex(@"^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:/.*)?$", RegexOptions.IgnoreCase)]
     private static partial Regex MyGitHubUrlRegex();
+
+    [GeneratedRegex(@"/file/d/([A-Za-z0-9_-]{10,})", RegexOptions.IgnoreCase)]
+    private static partial Regex MyDriveFilePathRegex();
+
+    [GeneratedRegex(@"[?&]id=([A-Za-z0-9_-]{10,})", RegexOptions.IgnoreCase)]
+    private static partial Regex MyDriveQueryIdRegex();
+
+    [GeneratedRegex(@"<form[^>]*id\s*=\s*[""']download-form[""'][^>]*action\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase)]
+    private static partial Regex MyDriveFormActionRegex();
+
+    [GeneratedRegex(@"<input[^>]*type\s*=\s*[""']hidden[""'][^>]*name\s*=\s*[""'](?<n>[^""']+)[""'][^>]*value\s*=\s*[""'](?<v>[^""']*)[""']", RegexOptions.IgnoreCase)]
+    private static partial Regex MyDriveHiddenInputRegex();
 
     [GeneratedRegex(@"^NetSwitch[-_ ]v?(\d+\.\d+(?:\.\d+)?)(?:[-_ ].*)?\.(?:zip|exe)$", RegexOptions.IgnoreCase)]
     private static partial Regex MyLocalPackageRegex();

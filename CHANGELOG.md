@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.3.1 — 2026-12-17
+
+### Google Drive Update Hosting & Automatic Self-Updates
+- **Built-In Google Drive Update Source (`Core/Updater.cs`, `App/AppUpdater.cs`, `Core/Policy.cs`)**:
+  - Baked a permanent public Google Drive manifest (`netswitch-update.json`) as NetSwitch's default update endpoint (`UpdateSourceParser.DefaultUpdateSourceUrl`), so every future release automatically notifies existing installations without manual configuration.
+  - Added full **Google Drive direct-download** support: converts Drive share/view/open links into direct download endpoints (`drive.usercontent.google.com/download?...&confirm=t`), uses cookie-enabled HTTP redirection, handles Google Drive's large-file virus-scan confirmation HTML form automatically, and strips UTF-8 BOMs from JSON manifests.
+- **True Automatic Updates (`App/Dashboard.cs`, `App/SwitchToast.cs`, `App/UpdateDialog.cs`, `App/SettingsDialog.cs`)**:
+  - Added **`AutoInstallUpdatesEnabled`** (default ON) with startup check + periodic 6-hour background polling.
+  - When a new version is detected (and no Multi-WAN download is active and Quiet Mode is off), NetSwitch downloads & verifies the update in the background, then shows a non-focus-stealing **10-second countdown toast** (`Update vX.Y.Z ready to install` / `Later (10s)`) so users can postpone with one click or let NetSwitch swap and restart seamlessly.
+- **One-Command Release Publisher (`Publish-DriveRelease.ps1`)**:
+  - Added a reusable script to upload new release ZIPs to Google Drive, share them publicly, compute SHA-256, and update the permanent manifest in-place.
+
 ## v2.3.0 — 2026-12-17
 
 ### Built-In In-App Self-Updater, Scheduled Internet Switching, and Effortless Connection Naming

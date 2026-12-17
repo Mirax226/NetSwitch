@@ -5,12 +5,13 @@ namespace NetSwitch;
 internal sealed class UpdateDialog : Form
 {
     private readonly ThemePalette palette;
-    private readonly Action<string, bool> onSaveUpdatePrefs;
+    private readonly Action<string, bool, bool> onSaveUpdatePrefs;
     private readonly Action<string> onApplyAndRestart;
     private readonly Icon? dialogIcon;
 
     private readonly TextBox sourceBox = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
     private readonly ToggleSwitch autoCheckSwitch = new();
+    private readonly ToggleSwitch autoInstallSwitch = new();
     private readonly RoundedButton checkButton = new() { Text = Strings.T("Check for Updates"), Variant = ButtonVariant.Primary };
     private readonly RoundedButton localFileButton = new() { Text = Strings.T("Install from Local ZIP / EXE…"), Variant = ButtonVariant.Default };
     private readonly RoundedButton installButton = new() { Text = Strings.T("Install & Restart"), Variant = ButtonVariant.Primary, Enabled = false };
@@ -30,9 +31,10 @@ internal sealed class UpdateDialog : Form
     internal UpdateDialog(
         string currentSourceUrl,
         bool autoCheckEnabled,
+        bool autoInstallEnabled,
         UpdateReleaseInfo? precheckedRelease,
         bool dark,
-        Action<string, bool> onSaveUpdatePrefs,
+        Action<string, bool, bool> onSaveUpdatePrefs,
         Action<string> onApplyAndRestart)
     {
         this.onSaveUpdatePrefs = onSaveUpdatePrefs;
@@ -49,11 +51,13 @@ internal sealed class UpdateDialog : Form
         BackColor = palette.Canvas;
         ForeColor = palette.TextPrimary;
         DoubleBuffered = true;
-        ThemePalette.FitToScreen(this, 680, 520, 580, 460);
+        ThemePalette.FitToScreen(this, 680, 540, 580, 480);
 
-        sourceBox.Text = currentSourceUrl;
+        sourceBox.Text = UpdateSourceParser.ResolveEffectiveSource(currentSourceUrl);
         autoCheckSwitch.Checked = autoCheckEnabled;
         autoCheckSwitch.Text = Strings.T("Automatically check for updates on startup");
+        autoInstallSwitch.Checked = autoInstallEnabled;
+        autoInstallSwitch.Text = Strings.T("Auto-download and install updates automatically");
 
         Build();
 
@@ -105,7 +109,7 @@ internal sealed class UpdateDialog : Form
         // Card 1: Online / Folder Update Source
         var onlineCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 10) };
         onlineCard.ApplyTheme(palette);
-        var onlineTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 4, BackColor = palette.Surface };
+        var onlineTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 5, BackColor = palette.Surface };
         onlineTable.ColumnStyles.Add(new(SizeType.Percent, 100));
         onlineTable.ColumnStyles.Add(new(SizeType.AutoSize));
 
@@ -128,6 +132,12 @@ internal sealed class UpdateDialog : Form
         autoCheckSwitch.Dock = DockStyle.Top;
         autoCheckSwitch.CheckedChanged += (_, _) => SavePrefs();
         onlineTable.Controls.Add(autoCheckSwitch, 0, 3); onlineTable.SetColumnSpan(autoCheckSwitch, 2);
+
+        autoInstallSwitch.ApplyTheme(palette);
+        autoInstallSwitch.Dock = DockStyle.Top;
+        autoInstallSwitch.Margin = new(0, 4, 0, 0);
+        autoInstallSwitch.CheckedChanged += (_, _) => SavePrefs();
+        onlineTable.Controls.Add(autoInstallSwitch, 0, 4); onlineTable.SetColumnSpan(autoInstallSwitch, 2);
 
         onlineCard.Controls.Add(onlineTable);
         root.Controls.Add(onlineCard, 0, 1);
@@ -184,7 +194,7 @@ internal sealed class UpdateDialog : Form
         root.Controls.Add(footer, 0, 4);
     }
 
-    private void SavePrefs() => onSaveUpdatePrefs(sourceBox.Text.Trim(), autoCheckSwitch.Checked);
+    private void SavePrefs() => onSaveUpdatePrefs(sourceBox.Text.Trim(), autoCheckSwitch.Checked, autoInstallSwitch.Checked);
 
     private async Task CheckOnlineAsync()
     {

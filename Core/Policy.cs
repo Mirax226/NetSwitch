@@ -111,7 +111,8 @@ public sealed record Settings
     [Browsable(false)] public bool SchedulesEnabled { get; set; } = true;
     [Browsable(false)] public List<ScheduleRule> Schedules { get; set; } = [];
     [Browsable(false)] public bool AutoCheckUpdatesEnabled { get; set; } = true;
-    [Browsable(false)] public string UpdateSourceUrl { get; set; } = "";
+    [Browsable(false)] public bool AutoInstallUpdatesEnabled { get; set; } = true;
+    [Browsable(false)] public string UpdateSourceUrl { get; set; } = UpdateSourceParser.DefaultUpdateSourceUrl;
     [Browsable(false)] public bool AppUsageTrackingEnabled { get; set; } = true;
     [Browsable(false)] public bool BackgroundSpikeAlertEnabled { get; set; } = true;
     [Browsable(false)] public double SpikeAlertMbPerSec { get; set; } = 5.0;

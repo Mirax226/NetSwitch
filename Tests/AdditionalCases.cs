@@ -643,6 +643,26 @@ internal static class AdditionalCases
             var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { @"C:\Downloads\a.zip", @"C:\Downloads\a (1).zip" };
             Require(DownloadFileNaming.UniquePath(@"C:\Downloads", "a.zip", existing.Contains) == @"C:\Downloads\a (2).zip");
         });
+        yield return ("UpdateSourceParser supports Google Drive share links, confirm forms, BOM JSON, and default manifest", () =>
+        {
+            Require(UpdateSourceParser.ResolveEffectiveSource("") == UpdateSourceParser.DefaultUpdateSourceUrl);
+            Require(UpdateSourceParser.ResolveEffectiveSource("  ") == UpdateSourceParser.DefaultUpdateSourceUrl);
+            Require(UpdateSourceParser.TryExtractGoogleDriveFileId("https://drive.google.com/file/d/1kzSK30Ty5ATLH7qwJUFugQstRp4PHqQ0/view?usp=sharing", out var id1) && id1 == "1kzSK30Ty5ATLH7qwJUFugQstRp4PHqQ0");
+            Require(UpdateSourceParser.TryExtractGoogleDriveFileId("https://drive.google.com/open?id=1ZQqI_LxjuJwaYAlyf1PHuZuI_WaOLH7N", out var id2) && id2 == "1ZQqI_LxjuJwaYAlyf1PHuZuI_WaOLH7N");
+            Require(UpdateSourceParser.NormalizeDownloadUrl("https://drive.google.com/file/d/1kzSK30Ty5ATLH7qwJUFugQstRp4PHqQ0/view") == "https://drive.usercontent.google.com/download?id=1kzSK30Ty5ATLH7qwJUFugQstRp4PHqQ0&export=download&confirm=t");
+            var (kind, endpoint) = UpdateSourceParser.NormalizeEndpoint("https://drive.google.com/file/d/1kzSK30Ty5ATLH7qwJUFugQstRp4PHqQ0/view");
+            Require(kind == "CustomManifest" && endpoint.Contains("drive.usercontent.google.com/download?id=1kzSK30Ty5ATLH7qwJUFugQstRp4PHqQ0", StringComparison.Ordinal));
+            var bomJson = "\uFEFF{\"version\":\"2.3.1\",\"downloadUrl\":\"https://drive.google.com/file/d/abc123456789/view\",\"fileName\":\"NetSwitch-2.3.1-win-x64.zip\",\"sha256\":\"deadbeef\"}";
+            var parsed = UpdateSourceParser.ParseCustomManifestJson(bomJson);
+            Require(parsed is { Version: "2.3.1", Sha256: "deadbeef" });
+            var html = "<form id=\"download-form\" action=\"https://drive.usercontent.google.com/download\" method=\"get\"><input type=\"hidden\" name=\"id\" value=\"FILE123\"><input type=\"hidden\" name=\"export\" value=\"download\"><input type=\"hidden\" name=\"confirm\" value=\"t\"><input type=\"hidden\" name=\"uuid\" value=\"u-999\"></form>";
+            var confirmUrl = UpdateSourceParser.TryExtractDriveConfirmUrl(html, new Uri("https://drive.google.com/uc?id=FILE123"));
+            Require(confirmUrl is not null && confirmUrl.Contains("id=FILE123", StringComparison.Ordinal) && confirmUrl.Contains("uuid=u-999", StringComparison.Ordinal));
+            var def = new Settings();
+            Require(def.AutoInstallUpdatesEnabled && def.UpdateSourceUrl == UpdateSourceParser.DefaultUpdateSourceUrl);
+            var copy = def.DeepCopy();
+            Require(copy.AutoInstallUpdatesEnabled == def.AutoInstallUpdatesEnabled);
+        });
     }
 
     private static void Switch(RouteMemory table, string path, string target) =>

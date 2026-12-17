@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
@@ -37,7 +38,8 @@ internal static class AppUpdater
     internal static async Task<UpdateCheckResult> CheckForUpdateAsync(string? sourceUrl, CancellationToken ct)
     {
         var current = CurrentVersion;
-        var (kind, resolved) = UpdateSourceParser.NormalizeEndpoint(sourceUrl);
+        var effectiveSource = UpdateSourceParser.ResolveEffectiveSource(sourceUrl);
+        var (kind, resolved) = UpdateSourceParser.NormalizeEndpoint(effectiveSource);
         if (kind == "Empty")
             return new UpdateCheckResult(false, null, Strings.T("Enter a GitHub repo (owner/repo), manifest URL, or use 'Install from Local ZIP / EXE…' below."));
 
@@ -88,26 +90,49 @@ internal static class AppUpdater
             return await StageFromLocalFileAsync(release.DownloadUrl, ct).ConfigureAwait(false);
 
         Directory.CreateDirectory(StagingFolder);
-        var tempDownload = Path.Combine(StagingFolder, "download" + (release.DownloadUrl.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? ".exe" : ".zip"));
+        var downloadUrl = UpdateSourceParser.NormalizeDownloadUrl(release.DownloadUrl);
+        var isExe = (release.FileName ?? downloadUrl).EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+        var tempDownload = Path.Combine(StagingFolder, "download" + (isExe ? ".exe" : ".zip"));
         if (File.Exists(tempDownload)) File.Delete(tempDownload);
 
-        using var client = CreateClient();
-        using var resp = await client.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        resp.EnsureSuccessStatusCode();
-        var total = resp.Content.Headers.ContentLength ?? release.SizeBytes ?? 0;
-
-        await using (var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-        await using (var fs = File.Create(tempDownload))
+        using var handler = new SocketsHttpHandler { CookieContainer = new CookieContainer(), AllowAutoRedirect = true };
+        using var client = CreateClient(handler);
+        var resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        try
         {
-            var buf = new byte[65536];
-            long downloaded = 0;
-            int read;
-            while ((read = await netStream.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+            resp.EnsureSuccessStatusCode();
+
+            // Handle Google Drive virus-scan HTML confirmation page if returned
+            if (resp.Content.Headers.ContentType?.MediaType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
             {
-                await fs.WriteAsync(buf.AsMemory(0, read), ct).ConfigureAwait(false);
-                downloaded += read;
-                if (total > 0) progress?.Report(Math.Clamp(100.0 * downloaded / total, 0, 100));
+                var html = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                var confirmUrl = UpdateSourceParser.TryExtractDriveConfirmUrl(html, resp.RequestMessage?.RequestUri);
+                resp.Dispose();
+                if (string.IsNullOrWhiteSpace(confirmUrl))
+                    throw new InvalidDataException("Download server returned an HTML page instead of the update archive.");
+                resp = await client.GetAsync(confirmUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                resp.EnsureSuccessStatusCode();
             }
+
+            var total = resp.Content.Headers.ContentLength ?? release.SizeBytes ?? 0;
+
+            await using (var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            await using (var fs = File.Create(tempDownload))
+            {
+                var buf = new byte[65536];
+                long downloaded = 0;
+                int read;
+                while ((read = await netStream.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+                {
+                    await fs.WriteAsync(buf.AsMemory(0, read), ct).ConfigureAwait(false);
+                    downloaded += read;
+                    if (total > 0) progress?.Report(Math.Clamp(100.0 * downloaded / total, 0, 100));
+                }
+            }
+        }
+        finally
+        {
+            resp.Dispose();
         }
 
         if (!string.IsNullOrWhiteSpace(release.Sha256))
@@ -269,9 +294,11 @@ internal static class AppUpdater
         catch { return false; }
     }
 
-    private static HttpClient CreateClient()
+    private static HttpClient CreateClient(HttpMessageHandler? handler = null)
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+        var client = handler is not null
+            ? new HttpClient(handler, disposeHandler: false) { Timeout = TimeSpan.FromMinutes(4) }
+            : new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"NetSwitch/{CurrentVersion}");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;

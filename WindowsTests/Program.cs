@@ -1050,12 +1050,25 @@ internal static class Program
                 Strings.CurrentLanguage = lang;
                 var suffix = lang == "فارسی" ? "persian" : "english";
 
-                Action<string, bool> noopSave = (_, _) => { };
+                Action<string, bool, bool> noopSave = (_, _, _) => { };
                 Action<string> noopApply = _ => { };
                 using var updDlg = (Form)Activator.CreateInstance(Type("UpdateDialog"), Internal, null,
-                    ["mirax/NetSwitch", true, null, true, noopSave, noopApply], null)!;
+                    ["", true, true, null, true, noopSave, noopApply], null)!;
                 _ = updDlg.Handle;
                 if (lang == "فارسی") Require(updDlg.Text == "به‌روزرسانی NetSwitch", $"UpdateDialog not localized: {updDlg.Text}");
+
+                // Verify SwitchToast.ShowUpdateCountdown is non-focus-stealing and clicking Later cancels auto-install
+                var autoInstalled = false;
+                var cancelled = false;
+                Action noop = () => { };
+                using var updToast = (Form)Activator.CreateInstance(Type("SwitchToast"), Internal, null, [noop], null)!;
+                Type("SwitchToast").GetMethod("ShowUpdateCountdown", Internal)!.Invoke(updToast,
+                    ["2.3.1", 10, new Settings(), (Action)(() => autoInstalled = true), (Action)(() => cancelled = true)]);
+                var exStyle = GetWindowLongPtr(updToast.Handle, -20).ToInt64();
+                Require((exStyle & 0x08000000L) != 0, "Update countdown toast must have WS_EX_NOACTIVATE.");
+                var laterBtn = Descendants(updToast).OfType<Control>().First(c => c.Text.Contains("10", StringComparison.Ordinal));
+                laterBtn.GetType().GetMethod("OnClick", Internal)!.Invoke(laterBtn, [EventArgs.Empty]);
+                Require(cancelled && !autoInstalled, "Clicking Later on update countdown toast must cancel auto-install.");
 
                 using var schedDlg = (Form)Activator.CreateInstance(Type("ScheduleDialog"), Internal, null,
                     [true, rules, knownList, true], null)!;

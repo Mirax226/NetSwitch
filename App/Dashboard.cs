@@ -120,6 +120,7 @@ internal sealed class Dashboard : Form
     private readonly Dictionary<string, DateOnly> scheduleTriggeredDates = new(StringComparer.Ordinal);
     private ScheduleRule? activeScheduleRule;
     private UpdateReleaseInfo? availableUpdate;
+    private string? autoUpdatePromptedVersion;
     private bool startupUpdateChecked;
     private DateTimeOffset lastPersistAt = DateTimeOffset.UtcNow;
     private DateTimeOffset lastAuxCheckAt = DateTimeOffset.MinValue;
@@ -180,8 +181,8 @@ internal sealed class Dashboard : Form
         DrawSummary();
         clock.Tick += (_, _) => Tick();
         clock.Start();
-        if (soak is null && settings.AutoCheckUpdatesEnabled && !string.IsNullOrWhiteSpace(settings.UpdateSourceUrl))
-            _ = CheckUpdatesOnStartupAsync();
+        if (soak is null)
+            _ = CheckUpdatesLoopAsync();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -1426,14 +1427,18 @@ internal sealed class Dashboard : Form
             using var dlg = new UpdateDialog(
                 settings.UpdateSourceUrl,
                 settings.AutoCheckUpdatesEnabled,
+                settings.AutoInstallUpdatesEnabled,
                 availableUpdate,
                 IsDark(),
-                (url, autoCheck) =>
+                (url, autoCheck, autoInstall) =>
                 {
-                    if (settings.UpdateSourceUrl != url || settings.AutoCheckUpdatesEnabled != autoCheck)
+                    if (settings.UpdateSourceUrl != url
+                        || settings.AutoCheckUpdatesEnabled != autoCheck
+                        || settings.AutoInstallUpdatesEnabled != autoInstall)
                     {
                         settings.UpdateSourceUrl = url;
                         settings.AutoCheckUpdatesEnabled = autoCheck;
+                        settings.AutoInstallUpdatesEnabled = autoInstall;
                         Save();
                     }
                 },
@@ -1443,22 +1448,64 @@ internal sealed class Dashboard : Form
         catch (Exception error) { status = error.Message; }
     }
 
-    private async Task CheckUpdatesOnStartupAsync()
+    private async Task CheckUpdatesLoopAsync()
     {
         if (startupUpdateChecked) return;
         startupUpdateChecked = true;
         try
         {
             await Task.Delay(8000).ConfigureAwait(false);
-            if (exiting || IsDisposed) return;
-            var res = await AppUpdater.CheckForUpdateAsync(settings.UpdateSourceUrl, CancellationToken.None).ConfigureAwait(false);
-            if (res.UpdateAvailable && res.Release is not null && IsHandleCreated && !IsDisposed)
+            while (!exiting && !IsDisposed)
             {
-                BeginInvoke(() =>
+                if (settings.AutoCheckUpdatesEnabled)
                 {
-                    availableUpdate = res.Release;
-                    DrawSummary();
-                });
+                    try
+                    {
+                        var source = UpdateSourceParser.ResolveEffectiveSource(settings.UpdateSourceUrl);
+                        var res = await AppUpdater.CheckForUpdateAsync(source, CancellationToken.None).ConfigureAwait(false);
+                        if (res.UpdateAvailable && res.Release is { } rel && IsHandleCreated && !IsDisposed)
+                        {
+                            BeginInvoke(() =>
+                            {
+                                availableUpdate = rel;
+                                DrawSummary();
+                            });
+
+                            var activeDownloads = downloadManager.TotalAggregateSpeedBytesPerSec() > 0
+                                || downloadManager.Snapshot().Any(d => d.Status is DownloadStatus.Downloading or DownloadStatus.Probing);
+                            if (settings.AutoInstallUpdatesEnabled
+                                && !settings.QuietMode
+                                && !activeDownloads
+                                && !string.Equals(autoUpdatePromptedVersion, rel.Version, StringComparison.Ordinal))
+                            {
+                                autoUpdatePromptedVersion = rel.Version;
+                                var staged = await AppUpdater.StageFromReleaseAsync(rel, null, CancellationToken.None).ConfigureAwait(false);
+                                if (!exiting && IsHandleCreated && !IsDisposed)
+                                {
+                                    BeginInvoke(() =>
+                                    {
+                                        if (exiting || IsDisposed) return;
+                                        switchToast ??= new SwitchToast(() => { });
+                                        switchToast.ApplyTheme(palette);
+                                        switchToast.ShowUpdateCountdown(
+                                            rel.Version,
+                                            10,
+                                            settings,
+                                            () => AppUpdater.LaunchSelfUpdateAndExit(staged.StagedExePath, armed, !Visible, Exit),
+                                            () =>
+                                            {
+                                                status = Strings.F("Update v{0} ready — click Update Now in the banner when ready.", rel.Version);
+                                                DrawSummary();
+                                            });
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                await Task.Delay(TimeSpan.FromHours(6)).ConfigureAwait(false);
             }
         }
         catch { }

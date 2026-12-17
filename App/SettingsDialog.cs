@@ -21,6 +21,7 @@ internal sealed class SettingsDialog : Form
     private readonly ToggleSwitch notifySwitch = new();
     private readonly ToggleSwitch flClashSwitch = new();
     private readonly ToggleSwitch autoUpdateSwitch = new();
+    private readonly ToggleSwitch autoInstallUpdateSwitch = new();
     private readonly ToggleSwitch speedEnabledSwitch = new();
     private readonly SegmentedBar themeBar = new("Follow System", "Dark", "Light");
     private readonly SegmentedBar langBar = new("English", "فارسی");
@@ -140,6 +141,7 @@ internal sealed class SettingsDialog : Form
         notifySwitch.Text = T("Show desktop notification on automatic switch");
         flClashSwitch.Text = T("FlClash / Proxy TUN compatibility (manage InterfaceMetric)");
         autoUpdateSwitch.Text = T("Automatically check for updates on startup");
+        autoInstallUpdateSwitch.Text = T("Auto-download and install updates automatically");
         speedEnabledSwitch.Text = T("Enable periodic download speed tests");
         themeBar.SetLabels(T("Follow System"), T("Dark"), T("Light"));
         trayStyleBar.SetLabels(T("Brand + Dot"), T("Status Color"));
@@ -271,7 +273,7 @@ internal sealed class SettingsDialog : Form
         // System & Appearance Card
         var sysCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 12), Margin = new(0) };
         sysCard.ApplyTheme(palette);
-        var sysLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 8, BackColor = palette.Surface };
+        var sysLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 9, BackColor = palette.Surface };
         sysLayout.Controls.Add(new Label { Text = T("SYSTEM & APPEARANCE"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 10) });
 
         var themeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 0, 0, 10) };
@@ -296,7 +298,7 @@ internal sealed class SettingsDialog : Form
         trayRow.Controls.Add(trayStyleBar);
         sysLayout.Controls.Add(trayRow);
 
-        foreach (var toggle in new[] { startupSwitch, elevatedStartupSwitch, notifySwitch, flClashSwitch, autoUpdateSwitch })
+        foreach (var toggle in new[] { startupSwitch, elevatedStartupSwitch, notifySwitch, flClashSwitch, autoUpdateSwitch, autoInstallUpdateSwitch })
         {
             toggle.ApplyTheme(palette);
             toggle.Dock = DockStyle.Top;
@@ -835,6 +837,7 @@ internal sealed class SettingsDialog : Form
         elevatedStartupSwitch.Checked = source.ElevatedStartupTask;
         flClashSwitch.Checked = source.FlClashCompatibility;
         autoUpdateSwitch.Checked = source.AutoCheckUpdatesEnabled;
+        autoInstallUpdateSwitch.Checked = source.AutoInstallUpdatesEnabled;
         speedEnabledSwitch.Checked = source.SpeedEnabled;
         themeBar.SelectedIndex = source.Theme switch { "Dark" => 1, "Light" => 2, _ => 0 };
         langBar.SelectedIndex = string.Equals(source.Language, "فارسی", StringComparison.Ordinal) ? 1 : 0;
@@ -1009,6 +1012,7 @@ internal sealed class SettingsDialog : Form
         NotifyOnSwitch = notifySwitch.Checked,
         FlClashCompatibility = flClashSwitch.Checked,
         AutoCheckUpdatesEnabled = autoUpdateSwitch.Checked,
+        AutoInstallUpdatesEnabled = autoInstallUpdateSwitch.Checked,
         SpeedEnabled = speedEnabledSwitch.Checked,
         GatewayCheckEnabled = gatewayCheckSwitch.Checked,
         CaptivePortalCheckEnabled = captivePortalSwitch.Checked,

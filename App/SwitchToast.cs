@@ -9,7 +9,9 @@ internal sealed class SwitchToast : Form
     private const int BaseHeight = 82;
 
     private Action onUndo;
+    private Action? onTimeoutAction;
     private Action<Point>? onMoved;
+    private string buttonCountdownKey = "Undo ({0}s)";
     private readonly System.Windows.Forms.Timer countdownTimer = new() { Interval = 100 };
     private readonly RoundedButton undoButton = new() { Text = Strings.T("Undo"), Variant = ButtonVariant.Primary, AutoSize = false, TabStop = false };
     private readonly RoundedButton closeButton = new() { Text = "×", Variant = ButtonVariant.Ghost, AutoSize = false, TabStop = false };
@@ -43,13 +45,17 @@ internal sealed class SwitchToast : Form
         undoButton.Click += (_, _) =>
         {
             countdownTimer.Stop();
+            onTimeoutAction = null;
             Hide();
             this.onUndo();
         };
         closeButton.Click += (_, _) =>
         {
             countdownTimer.Stop();
+            var hadTimeout = onTimeoutAction is not null;
+            onTimeoutAction = null;
             Hide();
+            if (hadTimeout) this.onUndo();
         };
         Controls.Add(undoButton);
         Controls.Add(closeButton);
@@ -61,11 +67,14 @@ internal sealed class SwitchToast : Form
             if (remainingMs <= 0)
             {
                 countdownTimer.Stop();
+                var timeout = onTimeoutAction;
+                onTimeoutAction = null;
                 Hide();
+                timeout?.Invoke();
                 return;
             }
             var sec = Math.Max(1, (int)Math.Ceiling(remainingMs / 1000.0));
-            var txt = Strings.F("Undo ({0}s)", sec);
+            var txt = Strings.F(buttonCountdownKey, sec);
             if (undoButton.Text != txt) undoButton.Text = txt;
             Invalidate();
         };
@@ -141,12 +150,35 @@ internal sealed class SwitchToast : Form
     internal void ShowSwitch(string targetName, string reason, int seconds, Action? onUndoOverride = null)
     {
         if (onUndoOverride is not null) onUndo = onUndoOverride;
+        onTimeoutAction = null;
+        buttonCountdownKey = "Undo ({0}s)";
         titleText = Strings.F("Switched to {0}", targetName);
         detailText = string.IsNullOrWhiteSpace(reason) ? Strings.T("Click Undo to switch back") : Strings.T(reason);
         var clampedSec = Math.Clamp(seconds, 3, 60);
         totalMs = clampedSec * 1000;
         remainingMs = totalMs;
-        undoButton.Text = Strings.F("Undo ({0}s)", clampedSec);
+        undoButton.Text = Strings.F(buttonCountdownKey, clampedSec);
+        PositionToast();
+        LayoutButtons();
+
+        countdownTimer.Stop();
+        countdownTimer.Start();
+        NonActivatingWindow.ShowNoActivate(this);
+        Invalidate();
+    }
+
+    internal void ShowUpdateCountdown(string version, int seconds, Settings settings, Action onAutoInstall, Action? onCancel = null)
+    {
+        ConfigureLayout(settings, avoidRect: null, onUserMoved: null);
+        onUndo = onCancel ?? (() => { });
+        onTimeoutAction = onAutoInstall;
+        buttonCountdownKey = "Later ({0}s)";
+        titleText = Strings.F("Update v{0} ready to install", version);
+        detailText = Strings.T("Restarting automatically — click Later to postpone");
+        var clampedSec = Math.Clamp(seconds, 3, 60);
+        totalMs = clampedSec * 1000;
+        remainingMs = totalMs;
+        undoButton.Text = Strings.F(buttonCountdownKey, clampedSec);
         PositionToast();
         LayoutButtons();
 
@@ -159,11 +191,13 @@ internal sealed class SwitchToast : Form
     internal void ShowPreview(Settings settings, Action<Point>? onUserMoved)
     {
         ConfigureLayout(settings, avoidRect: null, onUserMoved: onUserMoved);
+        onTimeoutAction = null;
+        buttonCountdownKey = "Undo ({0}s)";
         titleText = Strings.T("Preview Popup — Drag to move");
         detailText = Strings.T("Position & size preview (no focus steal)");
         totalMs = 10000;
         remainingMs = totalMs;
-        undoButton.Text = Strings.F("Undo ({0}s)", 10);
+        undoButton.Text = Strings.F(buttonCountdownKey, 10);
         onUndo = () => { };
         PositionToast();
         LayoutButtons();
