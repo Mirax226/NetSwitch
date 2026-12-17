@@ -90,7 +90,10 @@ internal sealed class TrayFlyout : Form
         Font = new("Segoe UI", 9f);
         KeyPreview = true;
 
-        ClientSize = new Size(ThemePalette.Scale(this, 404), ThemePalette.Scale(this, 504));
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        var w = Math.Min(ThemePalette.Scale(this, 420), Math.Max(320, area.Width - ThemePalette.Scale(this, 20)));
+        var h = Math.Min(ThemePalette.Scale(this, 536), Math.Max(400, area.Height - ThemePalette.Scale(this, 20)));
+        ClientSize = new Size(w, h);
         Build();
         ApplyTheme(ThemePalette.DarkTheme);
     }
@@ -127,11 +130,11 @@ internal sealed class TrayFlyout : Form
     private void Build()
     {
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(12, 12, 12, 12), ColumnCount = 1, RowCount = 5 };
-        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 38)));  // 0: Header
-        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 148))); // 1: Hero + Sparkline
-        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 42)));  // 2: Mode SegmentedBar
+        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 40)));  // 0: Header
+        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 150))); // 1: Hero + Sparkline
+        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 46)));  // 2: Mode SegmentedBar
         root.RowStyles.Add(new(SizeType.Percent, 100));                            // 3: Quick Connections List
-        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 42)));  // 4: Footer Actions
+        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 46)));  // 4: Footer Actions
         Controls.Add(root);
 
         // Row 0: Header
@@ -336,6 +339,10 @@ internal sealed class TrayFlyout : Form
         var cursor = Cursor.Position;
         var area = Screen.FromPoint(cursor).WorkingArea;
         var pad = ThemePalette.Scale(this, 12);
+        var clampedW = Math.Min(ThemePalette.Scale(this, 420), Math.Max(320, area.Width - pad * 2));
+        var clampedH = Math.Min(ThemePalette.Scale(this, 536), Math.Max(400, area.Height - pad * 2));
+        if (ClientSize.Width != clampedW || ClientSize.Height != clampedH)
+            ClientSize = new Size(clampedW, clampedH);
         var targetX = Math.Clamp(cursor.X - Width / 2, area.Left + pad, Math.Max(area.Left + pad, area.Right - Width - pad));
         var targetY = area.Bottom - Height - pad;
         if (cursor.Y < area.Top + area.Height / 3) targetY = area.Top + pad;
@@ -426,8 +433,8 @@ internal sealed class TrayFlyout : Form
             Invalidate();
         }
 
-        private int RowHeight => ThemePalette.Scale(this, 44);
-        private int RowGap => ThemePalette.Scale(this, 5);
+        private int RowHeight => ThemePalette.Scale(this, 50);
+        private int RowGap => ThemePalette.Scale(this, 6);
         private int MaxVisible => Math.Max(1, Height / (RowHeight + RowGap));
 
         private void ClampScroll()
@@ -523,9 +530,10 @@ internal sealed class TrayFlyout : Form
                     g.FillPath(barBrush, bar);
                 }
 
-                var iconDim = ThemePalette.Scale(this, 18);
+                var iconDim = ThemePalette.Scale(this, 30);
                 var iconRect = new Rectangle(rect.X + ThemePalette.Scale(this, 10), rect.Y + (rect.Height - iconDim) / 2, iconDim, iconDim);
-                UiDraw.DrawAdapterGlyph(g, iconRect, item.Kind, item.Active ? palette.AccentLight : palette.TextSecondary);
+                var iconTint = UiDraw.AdapterTint(item.Kind, palette, item.HealthKey != "Offline");
+                UiDraw.DrawAdapterTile(g, iconRect, item.Kind, iconTint, palette, hero: item.Active);
 
                 var rightW = ThemePalette.Scale(this, 92);
                 var textX = iconRect.Right + ThemePalette.Scale(this, 10);

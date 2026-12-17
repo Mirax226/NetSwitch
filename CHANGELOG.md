@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.4.0 — 2026-12-17
+
+### Flagship UI & Icon System Overhaul + Microsoft Surface HiDPI & Touch Optimization
+- **Razor-Sharp Vector Icon System & Glowing Glass Squircle Tiles (`App/UiControls.cs`)**:
+  - Redesigned the **Wi-Fi** glyph with 3 mathematically concentric circular arcs centered on the exact dot center (`PixelOffsetMode.HighQuality` + round caps + subtle dark-mode glow), eliminating oval distortion and pixel blur.
+  - Upgraded **Ethernet** (authentic RJ-45 silhouette with latch notch & 5 pins), **Mobile Broadband** (4 ascending rounded pill bars), and **USB Tethering** (sleek vertical USB trident).
+  - Introduced `UiDraw.DrawAdapterTile` with distinct semantic glass squircle tiles (Emerald Wi-Fi, Electric Blue Ethernet, Violet Cellular, Cyan USB) across the Hero Card, Dashboard Connections Grid, and Tray Quick Panel.
+- **Flagship Hero Quality Gauge Ring & Live Latency Pill (`App/UiControls.cs`)**:
+  - Replaced the flat Hero score text with an animated **circular quality score gauge ring** displaying the score and localized health label, paired with a subtle ambient radial wash behind the `46dp` hero icon tile.
+  - Enhanced `LatencySparkline` with a cyan-to-blue gradient wave and a live floating latency pill badge anchored near the latest sample.
+- **Microsoft Surface HiDPI & Touch Optimization (`App/ThemePalette.cs`, `App/Dashboard.cs`, `App/TrayFlyout.cs`, `App/UiControls.cs`)**:
+  - Scaled all `ContextMenuStrip` padding, hover pills, and vector checkmarks by `DeviceDpi` with generous `34–38dp` touch-friendly menu rows.
+  - Consolidated secondary Dashboard utilities into a clean **`Tools ▾` (`ابزارها ▾`)** menu and grouped the tray context menu (`Switching Mode ▸`, `Tools & More ▸`) so menus and headers never overflow on 3:2 Surface screens at 150%/200% DPI or in Persian.
+  - Made `FluentTabControl` tabs dynamically auto-fit dialog width (`40dp` tall) so 4-tab Settings and 5-tab Insights never trigger horizontal tab scroll arrows, clamped `TrayFlyout` to working-area bounds, and increased button/segmented/toggle/grid-row heights for effortless touch interaction.
+
 ## v2.3.1 — 2026-12-17
 
 ### Google Drive Update Hosting & Automatic Self-Updates

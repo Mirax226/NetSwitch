@@ -45,19 +45,17 @@ internal sealed class Dashboard : Form
     private readonly CardPanel gridCard = new() { Dock = DockStyle.Fill, Padding = new(10, 8, 10, 8), Margin = new(0, 0, 0, 6) };
     private readonly SmoothGrid grid = new() { Dock = DockStyle.Fill };
     private readonly ContextMenuStrip gridMenu = new();
+    private readonly ContextMenuStrip toolsMenu = new();
 
     private readonly SegmentedBar modeBar = new("Smart Auto", "Priority", "Manual");
     private readonly RoundedButton checkNowButton = new() { Text = "↻", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton toggle = new() { Text = "Pause", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton armButton = new() { Text = "Enable Switching", Variant = ButtonVariant.Primary };
     private readonly RoundedButton restoreButton = new() { Text = "Restore", Variant = ButtonVariant.Default, Visible = false };
-    private readonly RoundedButton diagnosticsButton = new() { Text = "Diagnostics", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton historyButton = new() { Text = "History", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton scheduleButton = new() { Text = "Schedule", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton settingsButton = new() { Text = "Settings", Variant = ButtonVariant.Ghost };
-    private readonly RoundedButton widgetButton = new() { Text = "Widget", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton downloadsButton = new() { Text = "Downloads", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton insightsButton = new() { Text = "Insights", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton toolsButton = new() { Text = "Tools ▾", Variant = ButtonVariant.Ghost };
 
     private readonly RoundedButton moveUpButton = new() { Text = "↑", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton moveDownButton = new() { Text = "↓", Variant = ButtonVariant.Ghost };
@@ -85,6 +83,8 @@ internal sealed class Dashboard : Form
     private ToolStripMenuItem traySwitchTo = null!;
     private ToolStripMenuItem trayNextBest = null!;
     private ToolStripMenuItem trayWidget = null!;
+    private ToolStripMenuItem trayModeMenu = null!;
+    private ToolStripMenuItem trayToolsMenu = null!;
     private ToolStripMenuItem trayToggle = null!;
     private ToolStripMenuItem trayDownloads = null!;
     private ToolStripMenuItem traySchedules = null!;
@@ -93,6 +93,7 @@ internal sealed class Dashboard : Form
     private ToolStripMenuItem trayDiagnostics = null!;
     private ToolStripMenuItem trayRestore = null!;
     private ToolStripMenuItem trayExit = null!;
+    private ToolStripMenuItem? toolsWidgetItem;
     private readonly Dictionary<Mode, ToolStripMenuItem> trayModes = [];
     private readonly List<SwitchEvent> events;
     private readonly UsageHistoryStore usageStore;
@@ -267,9 +268,9 @@ internal sealed class Dashboard : Form
         rootLayout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(18, 14, 18, 12), ColumnCount = 1, RowCount = 5 };
         rootLayout.RowStyles.Add(new(SizeType.AutoSize));       // 0: Clean 2-Line Minimalist Header
         rootLayout.RowStyles.Add(new(SizeType.AutoSize));       // 1: Contextual Alert Banner
-        rootLayout.RowStyles.Add(new(SizeType.Absolute, 130));  // 2: 2-Card Hero Strip (HeroSummaryCard + Sparkline)
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 146));  // 2: 2-Card Hero Strip (HeroSummaryCard + Sparkline)
         rootLayout.RowStyles.Add(new(SizeType.Percent, 100));   // 3: Connections Grid Card
-        rootLayout.RowStyles.Add(new(SizeType.Absolute, 38));   // 4: Minimal Bottom Strip (Actions + Quiet Status)
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 44));   // 4: Minimal Bottom Strip (Actions + Quiet Status)
         Controls.Add(rootLayout);
 
         // Row 0: Clean 2-Line Minimalist Header (two independent rows so wide & 820px compact never overflow)
@@ -303,8 +304,7 @@ internal sealed class Dashboard : Form
         armButton.Click += (_, _) => EnableSwitching();
         restoreButton.Click += (_, _) => Restore();
         settingsButton.Click += (_, _) => EditSettings();
-        scheduleButton.Click += (_, _) => ShowSchedules();
-        foreach (var ctrl in new Control[] { armButton, restoreButton, settingsButton, scheduleButton })
+        foreach (var ctrl in new Control[] { armButton, restoreButton, settingsButton })
         {
             ctrl.Margin = new(6, 2, 0, 0);
             topRightFlow.Controls.Add(ctrl);
@@ -324,28 +324,28 @@ internal sealed class Dashboard : Form
             Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
             Padding = new(0, 2, 0, 0), Margin = new(0)
         };
-        historyButton.Click += (_, _) => ShowHistory();
-        diagnosticsButton.Click += (_, _) => ShowDiagnostics(Selected()?.Adapter.Id);
+        toolsButton.Click += (_, _) =>
+        {
+            if (toolsWidgetItem is not null) toolsWidgetItem.Checked = showMiniWidget;
+            toolsMenu.Show(toolsButton, new Point(0, toolsButton.Height + 4));
+        };
         insightsButton.Click += (_, _) => ShowInsights();
         downloadsButton.Click += (_, _) => ShowDownloads();
-        widgetButton.Click += (_, _) => ToggleMiniWidget();
         toggle.Click += (_, _) => TogglePause();
         checkNowButton.Click += (_, _) => CheckNow();
 
         tips.SetToolTip(checkNowButton, "Run an immediate probe cycle now (F5)");
         tips.SetToolTip(toggle, "Pause or resume background connection monitoring");
-        tips.SetToolTip(widgetButton, "Toggle compact floating mini widget (Ctrl+M)");
         tips.SetToolTip(downloadsButton, "Multi-WAN Download Manager — combine all connections for faster downloads (Ctrl+J)");
         tips.SetToolTip(insightsButton, "App usage reports, 24h uptime, DNS benchmark, bufferbloat & quality optimizer (Ctrl+I)");
-        tips.SetToolTip(diagnosticsButton, "Inspect live HTTPS probes, routes, and recommendations (Ctrl+D)");
-        tips.SetToolTip(historyButton, "View switch history and reasons (Ctrl+H)");
+        tips.SetToolTip(toolsButton, "Schedules, Connection Names, Diagnostics, History, Widget & Updates");
         tips.SetToolTip(settingsButton, "Configure presets, thresholds, and appearance (Ctrl+,)");
         tips.SetToolTip(armButton, "Approve Administrator access to let NetSwitch manage Windows routing metrics");
         tips.SetToolTip(restoreButton, "Restore original Windows route & interface metrics and disable switching");
 
-        foreach (var ctrl in new Control[] { historyButton, diagnosticsButton, insightsButton, downloadsButton, widgetButton, toggle, checkNowButton })
+        foreach (var ctrl in new Control[] { toolsButton, insightsButton, downloadsButton, toggle, checkNowButton })
         {
-            ctrl.Margin = new(4, 1, 0, 0);
+            ctrl.Margin = new(5, 1, 0, 0);
             subRightFlow.Controls.Add(ctrl);
         }
         subRow.Controls.Add(modeBar, 0, 0);
@@ -402,6 +402,7 @@ internal sealed class Dashboard : Form
         };
 
         RebuildGridMenu();
+        RebuildToolsMenu();
         grid.ContextMenuStrip = gridMenu;
 
         gridCard.Controls.Add(grid);
@@ -440,7 +441,8 @@ internal sealed class Dashboard : Form
         bottomStrip.Controls.Add(notice, 1, 0);
         rootLayout.Controls.Add(bottomStrip, 0, 4);
 
-        // Tray context menu (preserving WindowsTests contract: "Restore Original Settings" and last item "Exit")
+        // Tray context menu — compact & grouped for Microsoft Surface HiDPI/touch
+        // (preserving WindowsTests contract: "Switch to Next Best", "Floating Mini Widget", "Restore Original Settings", and last item "Exit")
         var menu = new ContextMenuStrip();
         trayOpenPanel = new ToolStripMenuItem("Open Quick Panel", null, (_, _) => EnsureFlyout().ShowNearTray());
         trayOpenMain = new ToolStripMenuItem("Open NetSwitch", null, (_, _) => { flyout?.HideImmediate(); Open(); });
@@ -456,27 +458,27 @@ internal sealed class Dashboard : Form
         trayWidget = new ToolStripMenuItem("Floating Mini Widget", null, (_, _) => ToggleMiniWidget()) { Checked = showMiniWidget };
         menu.Items.Add(trayWidget);
         menu.Items.Add(new ToolStripSeparator());
+        trayModeMenu = new ToolStripMenuItem("Switching Mode");
         foreach (var mode in Enum.GetValues<Mode>())
         {
             var item = new ToolStripMenuItem(ModeName(mode), null, (_, _) => SetMode(mode));
             trayModes.Add(mode, item);
-            menu.Items.Add(item);
+            trayModeMenu.DropDownItems.Add(item);
         }
-        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(trayModeMenu);
         trayToggle = new ToolStripMenuItem("Pause", null, (_, _) => TogglePause());
         menu.Items.Add(trayToggle);
+        trayToolsMenu = new ToolStripMenuItem("Tools & More");
         trayDownloads = new ToolStripMenuItem("Download Manager", null, (_, _) => { Open(); ShowDownloads(); });
         traySchedules = new ToolStripMenuItem("Schedules…", null, (_, _) => { Open(); ShowSchedules(); });
         trayNames = new ToolStripMenuItem("Connection Names…", null, (_, _) => { Open(); ShowConnectionNames(); });
         trayUpdates = new ToolStripMenuItem("Check for Updates…", null, (_, _) => { Open(); ShowUpdater(); });
         trayDiagnostics = new ToolStripMenuItem("Diagnostics", null, (_, _) => { Open(); ShowDiagnostics(Selected()?.Adapter.Id); });
+        trayToolsMenu.DropDownItems.AddRange([trayDownloads, traySchedules, trayNames, trayUpdates, trayDiagnostics]);
+        menu.Items.Add(trayToolsMenu);
+        menu.Items.Add(new ToolStripSeparator());
         trayRestore = new ToolStripMenuItem("Restore Original Settings", null, (_, _) => Restore());
         trayExit = new ToolStripMenuItem("Exit", null, (_, _) => Exit());
-        menu.Items.Add(trayDownloads);
-        menu.Items.Add(traySchedules);
-        menu.Items.Add(trayNames);
-        menu.Items.Add(trayUpdates);
-        menu.Items.Add(trayDiagnostics);
         menu.Items.Add(trayRestore);
         menu.Items.Add(trayExit);
         tray.ContextMenuStrip = menu;
@@ -515,12 +517,12 @@ internal sealed class Dashboard : Form
 
     private void ApplyMetricsForDpi()
     {
-        var rowH = ThemePalette.Scale(this, 52);
+        var rowH = ThemePalette.Scale(this, 56);
         grid.RowTemplate.Height = rowH;
         foreach (DataGridViewRow row in grid.Rows) row.Height = rowH;
-        grid.ColumnHeadersHeight = ThemePalette.Scale(this, 36);
-        alertBanner.Height = ThemePalette.Scale(this, 40);
-        rootLayout.RowStyles[4].Height = ThemePalette.Scale(this, 38);
+        grid.ColumnHeadersHeight = ThemePalette.Scale(this, 38);
+        alertBanner.Height = ThemePalette.Scale(this, 42);
+        rootLayout.RowStyles[4].Height = ThemePalette.Scale(this, 44);
     }
 
     private void ApplyResponsiveLayout(bool force = false)
@@ -540,13 +542,13 @@ internal sealed class Dashboard : Form
             kpiStrip.ColumnCount = 1;
             kpiStrip.RowCount = 2;
             kpiStrip.ColumnStyles.Add(new(SizeType.Percent, 100));
-            kpiStrip.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 134)));
+            kpiStrip.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 148)));
             kpiStrip.RowStyles.Add(new(SizeType.Percent, 100));
             heroCard.Margin = new(0, 0, 0, 8);
             sparkline.Margin = new(0);
             kpiStrip.Controls.Add(heroCard, 0, 0);
             kpiStrip.Controls.Add(sparkline, 0, 1);
-            rootLayout.RowStyles[2].Height = ThemePalette.Scale(this, 224);
+            rootLayout.RowStyles[2].Height = ThemePalette.Scale(this, 244);
         }
         else
         {
@@ -559,7 +561,7 @@ internal sealed class Dashboard : Form
             sparkline.Margin = new(0);
             kpiStrip.Controls.Add(heroCard, 0, 0);
             kpiStrip.Controls.Add(sparkline, 1, 0);
-            rootLayout.RowStyles[2].Height = ThemePalette.Scale(this, 130);
+            rootLayout.RowStyles[2].Height = ThemePalette.Scale(this, 146);
         }
         kpiStrip.ResumeLayout();
     }
@@ -768,7 +770,7 @@ internal sealed class Dashboard : Form
         if (!sameOrder)
         {
             grid.Rows.Clear();
-            var rowH = ThemePalette.Scale(this, 52);
+            var rowH = ThemePalette.Scale(this, 56);
             for (var i = 0; i < snapshot.Networks.Length; i++)
             {
                 var idx = grid.Rows.Add();
@@ -937,7 +939,8 @@ internal sealed class Dashboard : Form
                 (Strings.T("PROBE LOSS", lang), Metric(quality?.Loss, "%"), Strings.FL("HTTPS {0}", lang, ShortBool(quality?.Https)), palette.Success),
                 (Strings.T("SPEED", lang), activeSpeedOff ? Strings.T("Off", lang) : Metric(quality?.Mbps, "Mb/s"), Strings.T(activeSpeedOff ? "Disabled" : "Periodic check", lang), palette.Accent),
                 (Strings.T("TRAFFIC", lang), trafficVal, trafficSub, palette.Info)
-            ]);
+            ],
+            healthLabel: healthText);
 
         // Header status pills
         if (paused) statePill.SetState(Strings.T("Paused", lang), palette.TextSecondary, palette.SurfaceAlt, pulse: false);
@@ -1120,12 +1123,11 @@ internal sealed class Dashboard : Form
                 using var barBrush = new SolidBrush(palette.AccentLight);
                 e.Graphics!.FillPath(barBrush, barPath);
             }
-            var iconDim = ThemePalette.Scale(this, 20);
+            var iconDim = ThemePalette.Scale(this, 30);
             var iconX = e.CellBounds.X + ThemePalette.Scale(this, 10);
             var iconRect = new Rectangle(iconX, e.CellBounds.Y + (e.CellBounds.Height - iconDim) / 2, iconDim, iconDim);
-            var iconColor = item.Adapter.Id == snapshot?.Active ? palette.Accent :
-                item.Adapter.Up ? palette.TextSecondary : palette.TextMuted;
-            UiDraw.DrawAdapterGlyph(e.Graphics!, iconRect, item.Adapter.Kind, iconColor);
+            var iconTint = UiDraw.AdapterTint(item.Adapter.Kind, palette, item.Adapter.Up);
+            UiDraw.DrawAdapterTile(e.Graphics!, iconRect, item.Adapter.Kind, iconTint, palette, hero: item.Adapter.Id == snapshot?.Active);
 
             var textX = iconRect.Right + ThemePalette.Scale(this, 10);
             var textW = Math.Max(20, e.CellBounds.Right - textX - 6);
@@ -1860,6 +1862,7 @@ internal sealed class Dashboard : Form
 
         if (tray.ContextMenuStrip is not null) ThemePalette.StyleMenu(tray.ContextMenuStrip, palette);
         ThemePalette.StyleMenu(gridMenu, palette);
+        ThemePalette.StyleMenu(toolsMenu, palette);
         if (flyout is { IsDisposed: false }) flyout.ApplyTheme(palette);
         if (miniWidget is { IsDisposed: false }) miniWidget.ApplyTheme(palette);
         if (switchToast is { IsDisposed: false }) switchToast.ApplyTheme(palette);
@@ -1926,20 +1929,33 @@ internal sealed class Dashboard : Form
         ThemePalette.StyleMenu(gridMenu, palette);
     }
 
+    private void RebuildToolsMenu()
+    {
+        var lang = settings.Language;
+        foreach (var old in toolsMenu.Items.Cast<ToolStripItem>().ToArray()) old.Dispose();
+        toolsMenu.Items.Clear();
+        toolsMenu.Items.Add($"{Strings.T("Schedules…", lang)}   (Ctrl+L)", null, (_, _) => ShowSchedules());
+        toolsMenu.Items.Add($"{Strings.T("Connection Names…", lang)}   (F2)", null, (_, _) => ShowConnectionNames());
+        toolsMenu.Items.Add($"{Strings.T("Diagnostics", lang)}   (Ctrl+D)", null, (_, _) => ShowDiagnostics(Selected()?.Adapter.Id));
+        toolsMenu.Items.Add($"{Strings.T("Switch History", lang)}   (Ctrl+H)", null, (_, _) => ShowHistory());
+        toolsMenu.Items.Add(new ToolStripSeparator());
+        toolsWidgetItem = new ToolStripMenuItem($"{Strings.T("Floating Mini Widget", lang)}   (Ctrl+M)", null, (_, _) => ToggleMiniWidget()) { Checked = showMiniWidget };
+        toolsMenu.Items.Add(toolsWidgetItem);
+        toolsMenu.Items.Add(Strings.T("Check for Updates…", lang), null, (_, _) => ShowUpdater());
+        ThemePalette.StyleMenu(toolsMenu, palette);
+    }
+
     private void ApplyLocalization()
     {
         var lang = settings.Language;
         Strings.CurrentLanguage = lang;
         settingsButton.Text = Strings.T("Settings", lang);
-        scheduleButton.Text = Strings.T("Schedule", lang);
         restoreButton.Text = Strings.T("Restore", lang);
         armButton.Text = Strings.T("Enable Switching", lang);
         toggle.Text = Strings.T(paused ? "Resume" : "Pause", lang);
-        widgetButton.Text = Strings.T("Widget", lang);
         downloadsButton.Text = Strings.T("Downloads", lang);
         insightsButton.Text = Strings.T("Insights", lang);
-        diagnosticsButton.Text = Strings.T("Diagnostics", lang);
-        historyButton.Text = Strings.T("History", lang);
+        toolsButton.Text = Strings.T("Tools ▾", lang);
         manualButton.Text = Strings.T("Use Manually", lang);
         renameButton.Text = Strings.T("Rename", lang);
         inspectButton.Text = Strings.T("Inspect", lang);
@@ -1953,15 +1969,18 @@ internal sealed class Dashboard : Form
             : "No physical network adapters detected.", lang);
 
         RebuildGridMenu();
+        RebuildToolsMenu();
 
         trayOpenPanel.Text = Strings.T("Open Quick Panel", lang);
         trayOpenMain.Text = Strings.T("Open NetSwitch", lang);
         traySwitchTo.Text = Strings.T("Switch To", lang);
         trayNextBest.Text = Strings.T("Switch to Next Best", lang);
         trayWidget.Text = Strings.T("Floating Mini Widget", lang);
+        trayModeMenu.Text = Strings.T("Switching Mode", lang);
         foreach (var (mode, item) in trayModes)
             item.Text = Strings.T(ModeName(mode), lang);
         trayToggle.Text = Strings.T(paused ? "Resume" : "Pause", lang);
+        trayToolsMenu.Text = Strings.T("Tools & More", lang);
         trayDownloads.Text = Strings.T("Download Manager", lang);
         traySchedules.Text = Strings.T("Schedules…", lang);
         trayNames.Text = Strings.T("Connection Names…", lang);
@@ -1971,15 +1990,12 @@ internal sealed class Dashboard : Form
         trayExit.Text = Strings.T("Exit", lang);
 
         tips.SetToolTip(versionTag, Strings.T("Click to check for updates or install a new version", lang));
-        tips.SetToolTip(scheduleButton, Strings.T("Schedule internet switching by time of day (Ctrl+L)", lang));
         tips.SetToolTip(renameButton, Strings.T("Rename selected connection (F2)", lang));
         tips.SetToolTip(checkNowButton, Strings.T("Run an immediate probe cycle now (F5)", lang));
         tips.SetToolTip(toggle, Strings.T("Pause or resume background connection monitoring", lang));
-        tips.SetToolTip(widgetButton, Strings.T("Toggle compact floating mini widget (Ctrl+M)", lang));
         tips.SetToolTip(downloadsButton, Strings.T("Multi-WAN Download Manager — combine all connections for faster downloads (Ctrl+J)", lang));
         tips.SetToolTip(insightsButton, Strings.T("App usage reports, 24h uptime, DNS benchmark, bufferbloat & quality optimizer (Ctrl+I)", lang));
-        tips.SetToolTip(diagnosticsButton, Strings.T("Inspect live probes, routes, and recommendations (Ctrl+D)", lang));
-        tips.SetToolTip(historyButton, Strings.T("View switch history and reasons (Ctrl+H)", lang));
+        tips.SetToolTip(toolsButton, Strings.T("Tools & More", lang));
         tips.SetToolTip(settingsButton, Strings.T("Configure presets, thresholds, and appearance (Ctrl+,)", lang));
         tips.SetToolTip(armButton, Strings.T("Approve Administrator access to let NetSwitch manage Windows routing metrics", lang));
         tips.SetToolTip(restoreButton, Strings.T("Restore original Windows route & interface metrics and disable switching", lang));
@@ -2387,6 +2403,7 @@ internal sealed class Dashboard : Form
         tray.ContextMenuStrip?.Dispose();
         tray.Dispose();
         gridMenu.Dispose();
+        toolsMenu.Dispose();
         foreach (var icon in indicators.Values) icon.Dispose();
         appIcon?.Dispose();
         titleFont.Dispose();

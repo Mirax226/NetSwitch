@@ -248,8 +248,41 @@ internal static class Program
             "Required dashboard columns are missing.");
         Require(labels.Contains("Switch to Next Best") && labels.Contains("Floating Mini Widget"),
             "Tray menu is missing Next Best or Floating Widget items.");
+        Require(tray.ContextMenuStrip.Items.Count <= 14,
+            $"Tray menu has too many top-level items for Surface HiDPI ({tray.ContextMenuStrip.Items.Count}).");
 
         var captureDir = Environment.GetEnvironmentVariable("NETSWITCH_CAPTURE_DIR");
+
+        // Verify v2.4 adapter icon tiles render cleanly across all 4 kinds in dark & light themes
+        var uiDraw = Type("UiDraw");
+        var drawTile = uiDraw.GetMethod("DrawAdapterTile", Internal)!;
+        var adapterTint = uiDraw.GetMethod("AdapterTint", Internal)!;
+        var darkPalette = Type("ThemePalette").GetProperty("DarkTheme", Internal)!.GetValue(null)!;
+        var lightPalette = Type("ThemePalette").GetProperty("LightTheme", Internal)!.GetValue(null)!;
+        string[] kinds = ["Wi-Fi", "Ethernet", "Mobile broadband", "USB tethering"];
+        using (var bmp = new Bitmap(320, 180, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+        {
+            using var g = Graphics.FromImage(bmp);
+            g.Clear(Color.FromArgb(12, 17, 28));
+            for (var i = 0; i < kinds.Length; i++)
+            {
+                var tintDark = (Color)adapterTint.Invoke(null, [kinds[i], darkPalette, true])!;
+                drawTile.Invoke(null, [g, new Rectangle(16 + i * 74, 16, 62, 62), kinds[i], tintDark, darkPalette, true]);
+            }
+            using (var lightBg = new SolidBrush(Color.FromArgb(246, 248, 252)))
+                g.FillRectangle(lightBg, 0, 96, 320, 84);
+            for (var i = 0; i < kinds.Length; i++)
+            {
+                var tintLight = (Color)adapterTint.Invoke(null, [kinds[i], lightPalette, true])!;
+                drawTile.Invoke(null, [g, new Rectangle(16 + i * 74, 108, 62, 62), kinds[i], tintLight, lightPalette, true]);
+            }
+            if (!string.IsNullOrWhiteSpace(captureDir))
+            {
+                Directory.CreateDirectory(captureDir);
+                bmp.Save(Path.Combine(captureDir, "icon-kit-verify.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(captureDir))
             CaptureDashboardScreenshots(form, type, settings, theme, captureDir);
 
@@ -903,6 +936,8 @@ internal static class Program
             Require(settingsDlg.Text == "تنظیمات NetSwitch", $"SettingsDialog title not localized: {settingsDlg.Text}");
             Require(tabs.TabPages[0].Text == "عمومی و پروفایل‌ها" && tabs.TabPages[2].Text == "امکانات و خودکارسازی",
                 $"SettingsDialog tabs not localized: {tabs.TabPages[0].Text}, {tabs.TabPages[2].Text}");
+            Require(tabs.ItemSize.Width * tabs.TabCount <= tabs.Width + 16,
+                $"FluentTabControl tabs overflow dialog width ({tabs.ItemSize.Width}x{tabs.TabCount} > {tabs.Width}).");
 
             if (!string.IsNullOrWhiteSpace(captureDir))
             {

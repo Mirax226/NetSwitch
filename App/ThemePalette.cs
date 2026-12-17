@@ -102,8 +102,10 @@ internal sealed record ThemePalette(
     {
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         var scale = Math.Max(1.0, form.DeviceDpi / 96.0);
-        var w = Math.Min((int)Math.Round(desiredWidth * scale), Math.Max(480, area.Width - 36));
-        var h = Math.Min((int)Math.Round(desiredHeight * scale), Math.Max(400, area.Height - 36));
+        var maxW = Math.Max(460, area.Width - (int)Math.Round(28 * scale));
+        var maxH = Math.Max(380, area.Height - (int)Math.Round(28 * scale));
+        var w = Math.Min((int)Math.Round(desiredWidth * scale), maxW);
+        var h = Math.Min((int)Math.Round(desiredHeight * scale), maxH);
         var minW = Math.Min((int)Math.Round(minWidth * scale), w);
         var minH = Math.Min((int)Math.Round(minHeight * scale), h);
         form.MinimumSize = new Size(minW, minH);
@@ -139,44 +141,60 @@ internal sealed record ThemePalette(
         _ = DwmSetWindowAttribute(handle, DwmwaWindowCornerPreference, ref preference, sizeof(int));
     }
 
-    private static readonly Font MenuFont = new("Segoe UI", 9.25f);
+    private static readonly Font MenuFont = new("Segoe UI", 9.5f);
     private static readonly EventHandler PopupHandleCreated = (sender, _) =>
     {
         if (sender is Control control && control.IsHandleCreated)
             ApplyRoundedCorners(control.Handle);
     };
 
+    internal static float MenuScale(ToolStrip? strip)
+    {
+        if (strip is { DeviceDpi: >= 96 }) return Math.Max(1f, strip.DeviceDpi / 96f);
+        try
+        {
+            using var g = Graphics.FromHwnd(IntPtr.Zero);
+            return Math.Max(1f, g.DpiX / 96f);
+        }
+        catch { return 1f; }
+    }
+
     internal static void StyleMenu(ContextMenuStrip menu, ThemePalette palette)
     {
+        var s = MenuScale(menu);
+        int S(int px) => Math.Max(1, (int)Math.Round(px * s));
+
         menu.BackColor = palette.Surface;
         menu.ForeColor = palette.TextPrimary;
-        menu.Padding = new Padding(4, 6, 4, 6);
+        menu.Padding = new Padding(S(6), S(7), S(6), S(7));
         if (!ReferenceEquals(menu.Font, MenuFont)) menu.Font = MenuFont;
-        menu.Renderer = new ThemedToolStripRenderer(palette);
+        menu.Renderer = new ThemedToolStripRenderer(palette, s);
         if (menu.IsHandleCreated) ApplyRoundedCorners(menu.Handle);
         else
         {
             menu.HandleCreated -= PopupHandleCreated;
             menu.HandleCreated += PopupHandleCreated;
         }
-        StyleItems(menu.Items, palette);
+        StyleItems(menu.Items, palette, s);
     }
 
-    internal static void StyleItems(ToolStripItemCollection items, ThemePalette palette)
+    internal static void StyleItems(ToolStripItemCollection items, ThemePalette palette, float scale = 1f)
     {
+        int S(int px) => Math.Max(1, (int)Math.Round(px * scale));
         foreach (ToolStripItem item in items)
         {
             item.ForeColor = item.Enabled ? palette.TextPrimary : palette.TextMuted;
             item.BackColor = palette.Surface;
             if (item is ToolStripMenuItem menuItem)
             {
-                menuItem.Padding = new Padding(4, 4, 8, 4);
+                menuItem.Padding = new Padding(S(8), S(7), S(14), S(7));
                 if (menuItem.HasDropDownItems)
                 {
                     if (menuItem.DropDown is ToolStripDropDownMenu dd)
                     {
                         dd.BackColor = palette.Surface;
-                        dd.Padding = new Padding(4, 6, 4, 6);
+                        dd.Padding = new Padding(S(6), S(7), S(6), S(7));
+                        if (!ReferenceEquals(dd.Font, MenuFont)) dd.Font = MenuFont;
                         if (dd.IsHandleCreated) ApplyRoundedCorners(dd.Handle);
                         else
                         {
@@ -184,7 +202,7 @@ internal sealed record ThemePalette(
                             dd.HandleCreated += PopupHandleCreated;
                         }
                     }
-                    StyleItems(menuItem.DropDownItems, palette);
+                    StyleItems(menuItem.DropDownItems, palette, scale);
                 }
             }
         }
@@ -194,9 +212,12 @@ internal sealed record ThemePalette(
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 }
 
-internal sealed class ThemedToolStripRenderer(ThemePalette palette)
+internal sealed class ThemedToolStripRenderer(ThemePalette palette, float dpiScale = 1f)
     : ToolStripProfessionalRenderer(new PaletteColorTable(palette))
 {
+    private readonly float scale = Math.Max(1f, dpiScale);
+    private int S(int px) => Math.Max(1, (int)Math.Round(px * scale));
+
     protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
     {
         using var bg = new SolidBrush(palette.Surface);
@@ -211,11 +232,12 @@ internal sealed class ThemedToolStripRenderer(ThemePalette palette)
 
     protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
     {
-        var rect = new Rectangle(4, 1, Math.Max(1, e.Item.Width - 8), Math.Max(1, e.Item.Height - 2));
+        var padX = S(6);
+        var rect = new Rectangle(padX, S(1), Math.Max(1, e.Item.Width - padX * 2), Math.Max(1, e.Item.Height - S(2)));
         if (e.Item.Selected && e.Item.Enabled)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using var path = UiDraw.RoundedRect(rect, 6);
+            using var path = UiDraw.RoundedRect(rect, S(7));
             using var fill = new SolidBrush(palette.SurfaceHover);
             e.Graphics.FillPath(fill, path);
         }
@@ -224,12 +246,20 @@ internal sealed class ThemedToolStripRenderer(ThemePalette palette)
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var r = new Rectangle(e.ImageRectangle.X + 2, e.ImageRectangle.Y + 2, 16, 16);
-        using var path = UiDraw.RoundedRect(r, 4);
+        e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        var box = S(18);
+        var cx = e.ImageRectangle.X + e.ImageRectangle.Width / 2;
+        var cy = e.ImageRectangle.Y + e.ImageRectangle.Height / 2;
+        var r = new Rectangle(cx - box / 2, cy - box / 2, box, box);
+        using var path = UiDraw.RoundedRect(r, S(5));
         using var fill = new SolidBrush(palette.AccentSoft);
-        using var pen = new Pen(palette.Accent, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        using var pen = new Pen(palette.Accent, 1.85f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
         e.Graphics.FillPath(fill, path);
-        e.Graphics.DrawLines(pen, [new Point(r.X + 4, r.Y + 8), new Point(r.X + 7, r.Y + 11), new Point(r.X + 12, r.Y + 5)]);
+        e.Graphics.DrawLines(pen, [
+            new PointF(r.X + box * 0.26f, r.Y + box * 0.52f),
+            new PointF(r.X + box * 0.44f, r.Y + box * 0.70f),
+            new PointF(r.X + box * 0.76f, r.Y + box * 0.32f)
+        ]);
     }
 
     protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
@@ -248,7 +278,8 @@ internal sealed class ThemedToolStripRenderer(ThemePalette palette)
     {
         using var pen = new Pen(palette.Border);
         var y = e.Item.Height / 2;
-        e.Graphics.DrawLine(pen, 10, y, e.Item.Width - 10, y);
+        var inset = S(12);
+        e.Graphics.DrawLine(pen, inset, y, Math.Max(inset, e.Item.Width - inset), y);
     }
 
     private sealed class PaletteColorTable(ThemePalette palette) : ProfessionalColorTable

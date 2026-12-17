@@ -77,45 +77,231 @@ internal static class UiDraw
         g.FillPath(fillBrush, fillPath);
     }
 
-    internal static void DrawAdapterGlyph(Graphics g, Rectangle bounds, string kind, Color color)
+    internal static Color AdapterTint(string kind, ThemePalette palette, bool online = true)
+    {
+        if (!online) return palette.TextMuted;
+        return kind switch
+        {
+            "Wi-Fi" => palette.Success,
+            "Mobile broadband" => palette.Info,
+            "USB tethering" => palette.Dark ? Color.FromArgb(6, 182, 212) : Color.FromArgb(8, 145, 178),
+            _ => palette.Accent
+        };
+    }
+
+    internal static void DrawAdapterTile(Graphics g, Rectangle bounds, string kind, Color tint, ThemePalette palette, bool hero = false)
+    {
+        if (bounds.Width <= 4 || bounds.Height <= 4) return;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingQuality = CompositingQuality.HighQuality;
+
+        var radius = Math.Max(6, (int)Math.Round(bounds.Width * 0.28));
+        using var tilePath = RoundedRect(bounds, radius);
+
+        // Soft ambient radial glow inside the glass squircle
+        if (palette.Dark)
+        {
+            using var radPath = new GraphicsPath();
+            radPath.AddEllipse(bounds.X - bounds.Width * 0.15f, bounds.Y - bounds.Height * 0.15f, bounds.Width * 1.3f, bounds.Height * 1.3f);
+            using var pgb = new PathGradientBrush(radPath)
+            {
+                CenterColor = Color.FromArgb(hero ? 64 : 44, tint),
+                SurroundColors = [Color.FromArgb(0, tint)]
+            };
+            var prevClip = g.Clip;
+            g.SetClip(tilePath, CombineMode.Intersect);
+            g.FillPath(pgb, radPath);
+            g.Clip = prevClip;
+        }
+
+        // Translucent vertical glass fill
+        var topFill = Color.FromArgb(palette.Dark ? (hero ? 52 : 38) : (hero ? 34 : 24), tint);
+        var botFill = Color.FromArgb(palette.Dark ? (hero ? 20 : 14) : (hero ? 14 : 10), tint);
+        using (var fill = new LinearGradientBrush(bounds, topFill, botFill, LinearGradientMode.Vertical))
+            g.FillPath(fill, tilePath);
+
+        // Subtle inner top specular hairline
+        if (bounds.Width >= 20)
+        {
+            var inset = Math.Max(4, radius - 1);
+            using var sheen = new Pen(Color.FromArgb(palette.Dark ? 68 : 135, Color.White), 1f);
+            g.DrawLine(sheen, bounds.X + inset, bounds.Y + 1, bounds.Right - inset, bounds.Y + 1);
+        }
+
+        // Luminous gradient border rim
+        var topRim = Color.FromArgb(palette.Dark ? (hero ? 175 : 120) : (hero ? 120 : 90), tint);
+        var botRim = Color.FromArgb(palette.Dark ? (hero ? 62 : 44) : (hero ? 55 : 40), tint);
+        using (var rimBrush = new LinearGradientBrush(bounds, topRim, botRim, LinearGradientMode.Vertical))
+        using (var rimPen = new Pen(rimBrush, hero ? 1.25f : 1f))
+            g.DrawPath(rimPen, tilePath);
+
+        // Centered crisp vector glyph (62% of tile size)
+        var glyphDim = Math.Max(14, (int)Math.Round(bounds.Width * 0.62));
+        var glyphRect = new Rectangle(
+            bounds.X + (bounds.Width - glyphDim) / 2,
+            bounds.Y + (bounds.Height - glyphDim) / 2,
+            glyphDim, glyphDim);
+        var glyphFg = palette.Dark
+            ? UiAnimator.LerpColor(tint, Color.White, hero ? 0.90f : 0.78f)
+            : tint;
+        DrawAdapterGlyph(g, glyphRect, kind, glyphFg, palette.Dark && hero ? tint : null);
+    }
+
+    internal static void DrawAdapterGlyph(Graphics g, Rectangle bounds, string kind, Color color, Color? glowColor = null)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        var s = Math.Min(bounds.Width, bounds.Height) / 20f;
-        using var pen = new Pen(color, Math.Max(1.4f, 1.7f * s)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-        using var brush = new SolidBrush(color);
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingQuality = CompositingQuality.HighQuality;
+
+        var s = Math.Min(bounds.Width, bounds.Height) / 24f;
         var cx = bounds.X + bounds.Width / 2f;
         var cy = bounds.Y + bounds.Height / 2f;
+        var stroke = Math.Clamp(2.1f * s, 1.5f, 4.0f);
+
+        using var pen = new Pen(color, stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        using var brush = new SolidBrush(color);
 
         if (kind == "Wi-Fi")
         {
-            g.DrawArc(pen, cx - 8 * s, cy - 6 * s, 16 * s, 14 * s, 220, 100);
-            g.DrawArc(pen, cx - 5 * s, cy - 3 * s, 10 * s, 9 * s, 220, 100);
-            g.FillEllipse(brush, cx - 1.6f * s, cy + 3.5f * s, 3.2f * s, 3.2f * s);
+            // True concentric circular arcs centered on the exact dot center
+            var dotY = cy + 6.4f * s;
+            var dotR = Math.Max(1.35f, 1.9f * s);
+            float[] radii = [5.4f * s, 9.0f * s, 12.6f * s];
+            float[] sweeps = [84f, 90f, 96f];
+
+            if (glowColor is { } glow)
+            {
+                using var glowPen = new Pen(Color.FromArgb(68, glow), stroke * 2.1f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                using var glowBrush = new SolidBrush(Color.FromArgb(72, glow));
+                for (var i = 0; i < radii.Length; i++)
+                {
+                    var r = radii[i];
+                    var sweep = sweeps[i];
+                    g.DrawArc(glowPen, cx - r, dotY - r, r * 2f, r * 2f, 270f - sweep / 2f, sweep);
+                }
+                g.FillEllipse(glowBrush, cx - dotR * 1.6f, dotY - dotR * 1.6f, dotR * 3.2f, dotR * 3.2f);
+            }
+
+            for (var i = 0; i < radii.Length; i++)
+            {
+                var r = radii[i];
+                var sweep = sweeps[i];
+                g.DrawArc(pen, cx - r, dotY - r, r * 2f, r * 2f, 270f - sweep / 2f, sweep);
+            }
+            g.FillEllipse(brush, cx - dotR, dotY - dotR, dotR * 2f, dotR * 2f);
         }
         else if (kind == "USB tethering")
         {
-            g.DrawLine(pen, cx - 6 * s, cy, cx + 6 * s, cy);
-            g.DrawLine(pen, cx + 3 * s, cy - 3 * s, cx + 6 * s, cy);
-            g.DrawLine(pen, cx + 3 * s, cy + 3 * s, cx + 6 * s, cy);
-            g.DrawLine(pen, cx - 2 * s, cy, cx + 1 * s, cy - 4 * s);
-            g.FillEllipse(brush, cx - 7.5f * s, cy - 2f * s, 4f * s, 4f * s);
-            g.FillEllipse(brush, cx + 0.5f * s, cy - 5.5f * s, 3f * s, 3f * s);
+            // Sleek vertical USB trident matching modern Fluent icon proportions
+            var thinStroke = Math.Clamp(1.85f * s, 1.35f, 3.4f);
+            using var usbPen = new Pen(color, thinStroke) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            var botY = cy + 7.2f * s;
+            var topY = cy - 7.8f * s;
+
+            if (glowColor is { } glow)
+            {
+                using var glowPen = new Pen(Color.FromArgb(60, glow), thinStroke * 2.1f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawLine(glowPen, cx, botY, cx, topY + 2.5f * s);
+            }
+
+            // Main vertical stem + top arrowhead
+            g.DrawLine(usbPen, cx, botY - 1.5f * s, cx, topY + 2.6f * s);
+            PointF[] arrow =
+            [
+                new(cx, topY - 1.0f * s),
+                new(cx - 2.6f * s, topY + 3.2f * s),
+                new(cx + 2.6f * s, topY + 3.2f * s)
+            ];
+            g.FillPolygon(brush, arrow);
+
+            // Bottom circle node
+            var botR = Math.Max(1.4f, 2.0f * s);
+            g.FillEllipse(brush, cx - botR, botY - botR, botR * 2f, botR * 2f);
+
+            // Left curved branch -> circle
+            using (var leftBranch = new GraphicsPath())
+            {
+                leftBranch.AddBezier(
+                    cx, cy + 3.4f * s,
+                    cx - 4.8f * s, cy + 2.0f * s,
+                    cx - 5.2f * s, cy - 0.8f * s,
+                    cx - 5.2f * s, cy - 2.4f * s);
+                g.DrawPath(usbPen, leftBranch);
+            }
+            var leftR = Math.Max(1.2f, 1.65f * s);
+            g.FillEllipse(brush, cx - 5.2f * s - leftR, cy - 2.6f * s - leftR, leftR * 2f, leftR * 2f);
+
+            // Right curved branch -> rounded square
+            using (var rightBranch = new GraphicsPath())
+            {
+                rightBranch.AddBezier(
+                    cx, cy + 1.2f * s,
+                    cx + 4.8f * s, cy - 0.2f * s,
+                    cx + 5.2f * s, cy - 2.4f * s,
+                    cx + 5.2f * s, cy - 3.8f * s);
+                g.DrawPath(usbPen, rightBranch);
+            }
+            var sq = Math.Max(2.4f, 3.0f * s);
+            var sqRect = Rectangle.Round(new RectangleF(cx + 5.2f * s - sq / 2f, cy - 4.2f * s - sq / 2f, sq, sq));
+            using var sqPath = RoundedRect(sqRect, Math.Max(1, (int)Math.Round(0.7f * s)));
+            g.FillPath(brush, sqPath);
         }
         else if (kind == "Mobile broadband")
         {
+            // 4 ascending rounded pill signal bars
+            var barW = Math.Max(2f, 2.8f * s);
+            var gap = Math.Max(1.2f, 1.8f * s);
+            var totalW = barW * 4f + gap * 3f;
+            var startX = cx - totalW / 2f;
+            var baseY = cy + 7.8f * s;
+            float[] heights = [5.2f * s, 8.8f * s, 12.4f * s, 16.0f * s];
             for (var i = 0; i < 4; i++)
             {
-                var h = (4 + i * 3) * s;
-                g.FillRectangle(brush, cx + (-7 + i * 4) * s, cy + 6 * s - h, 2.5f * s, h);
+                var h = Math.Max(3f, heights[i]);
+                var barRect = Rectangle.Round(new RectangleF(startX + i * (barW + gap), baseY - h, barW, h));
+                using var barPath = RoundedRect(barRect, Math.Max(1, barRect.Width / 2));
+                if (glowColor is { } glow)
+                {
+                    using var gb = new SolidBrush(Color.FromArgb(55, glow));
+                    g.FillPath(gb, barPath);
+                }
+                g.FillPath(brush, barPath);
             }
         }
         else
         {
-            g.DrawRectangle(pen, cx - 6 * s, cy - 5 * s, 12 * s, 9 * s);
-            g.DrawLine(pen, cx - 3 * s, cy - 5 * s, cx - 3 * s, cy - 1 * s);
-            g.DrawLine(pen, cx, cy - 5 * s, cx, cy - 1 * s);
-            g.DrawLine(pen, cx + 3 * s, cy - 5 * s, cx + 3 * s, cy - 1 * s);
-            g.DrawLine(pen, cx, cy + 4 * s, cx, cy + 7 * s);
+            // Authentic rounded RJ-45 Ethernet port silhouette with notched bottom + 5 top contact pins
+            var outerW = 17.6f * s;
+            var outerH = 14.6f * s;
+            var outerRect = Rectangle.Round(new RectangleF(cx - outerW / 2f, cy - outerH / 2f, outerW, outerH));
+            var outerRadius = Math.Max(2, (int)Math.Round(2.6f * s));
+            using var outerPath = RoundedRect(outerRect, outerRadius);
+            using var framePen = new Pen(color, Math.Clamp(1.8f * s, 1.35f, 3.2f)) { LineJoin = LineJoin.Round };
+
+            if (glowColor is { } glow)
+            {
+                using var glowPen = new Pen(Color.FromArgb(58, glow), Math.Clamp(3.6f * s, 2.6f, 6.0f)) { LineJoin = LineJoin.Round };
+                g.DrawPath(glowPen, outerPath);
+            }
+            g.DrawPath(framePen, outerPath);
+
+            // Bottom-center RJ-45 latch notch
+            var notchW = 6.2f * s;
+            var notchH = 2.6f * s;
+            var notchRect = Rectangle.Round(new RectangleF(cx - notchW / 2f, outerRect.Bottom - notchH - 0.5f * s, notchW, notchH));
+            g.FillRectangle(brush, notchRect);
+
+            // 5 crisp evenly spaced top gold/accent pins
+            var pinStroke = Math.Clamp(1.35f * s, 1.0f, 2.4f);
+            using var pinPen = new Pen(color, pinStroke) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            var pinTop = outerRect.Top + Math.Max(2f, 2.4f * s);
+            var pinBot = pinTop + Math.Max(2.5f, 3.8f * s);
+            for (var i = -2; i <= 2; i++)
+            {
+                var px = cx + i * 2.55f * s;
+                g.DrawLine(pinPen, px, pinTop, px, pinBot);
+            }
         }
     }
 }
@@ -741,13 +927,15 @@ internal sealed class LatencySparkline : Control
         areaPath.AddLine(new PointF(pts[^1].X, plot.Bottom), new PointF(pts[0].X, plot.Bottom));
         areaPath.CloseFigure();
 
+        var cyanAccent = palette.Dark ? Color.FromArgb(56, 189, 248) : palette.AccentLight;
         using var gradient = new LinearGradientBrush(plot,
-            Color.FromArgb(palette.Dark ? 105 : 68, palette.Accent),
+            Color.FromArgb(palette.Dark ? 112 : 72, cyanAccent),
             Color.FromArgb(4, palette.Accent), LinearGradientMode.Vertical);
         g.FillPath(gradient, areaPath);
 
-        using var glowPen = new Pen(Color.FromArgb(50, palette.AccentLight), 4.5f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
-        using var linePen = new Pen(palette.AccentLight, 2f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var lineGrad = new LinearGradientBrush(plot, cyanAccent, palette.AccentLight, LinearGradientMode.Horizontal);
+        using var glowPen = new Pen(Color.FromArgb(54, cyanAccent), 4.8f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var linePen = new Pen(lineGrad, 2.2f) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
         if (pts.Length >= 3)
         {
             g.DrawCurve(glowPen, pts, 0.35f);
@@ -760,12 +948,32 @@ internal sealed class LatencySparkline : Control
         }
 
         var last = pts[^1];
-        using var outerHalo = new SolidBrush(Color.FromArgb(45, palette.AccentLight));
-        using var innerHalo = new SolidBrush(Color.FromArgb(110, palette.AccentLight));
+        using var outerHalo = new SolidBrush(Color.FromArgb(48, cyanAccent));
+        using var innerHalo = new SolidBrush(Color.FromArgb(120, cyanAccent));
         using var dotBrush = new SolidBrush(Color.White);
         g.FillEllipse(outerHalo, last.X - 7.5f, last.Y - 7.5f, 15f, 15f);
         g.FillEllipse(innerHalo, last.X - 4.5f, last.Y - 4.5f, 9f, 9f);
         g.FillEllipse(dotBrush, last.X - 2.2f, last.Y - 2.2f, 4.4f, 4.4f);
+
+        // Live floating latency pill badge anchored neatly near the latest point
+        if (valid.Length > 0 && plot.Width >= ThemePalette.Scale(this, 90))
+        {
+            var lastVal = valid[^1];
+            var pillText = $"{lastVal:0} ms";
+            var measured = TextRenderer.MeasureText(pillText, titleFont, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix);
+            var pillW = measured.Width + ThemePalette.Scale(this, 10);
+            var pillH = Math.Max(ThemePalette.Scale(this, 18), measured.Height + 2);
+            var pillX = Math.Clamp((int)Math.Round(last.X) - pillW - ThemePalette.Scale(this, 6), plot.Left, Math.Max(plot.Left, plot.Right - pillW));
+            var pillY = Math.Clamp((int)Math.Round(last.Y) - pillH - ThemePalette.Scale(this, 6), plot.Top, Math.Max(plot.Top, plot.Bottom - pillH));
+            var pillRect = new Rectangle(pillX, pillY, pillW, pillH);
+            using var pillPath = UiDraw.RoundedRect(pillRect, pillH / 2);
+            using var pillFill = new SolidBrush(Color.FromArgb(palette.Dark ? 225 : 235, palette.SurfaceAlt));
+            using var pillBorder = new Pen(Color.FromArgb(145, cyanAccent), 1f);
+            g.FillPath(pillFill, pillPath);
+            g.DrawPath(pillBorder, pillPath);
+            TextRenderer.DrawText(g, pillText, titleFont, pillRect, palette.TextPrimary,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
     }
 
     protected override void Dispose(bool disposing)
@@ -797,8 +1005,8 @@ internal sealed class RoundedButton : Button
         Cursor = Cursors.Hand;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Padding = new(10, 4, 10, 4);
-        MinimumSize = new(0, 32);
+        Padding = new(12, 5, 12, 5);
+        MinimumSize = new(0, 36);
         Font = new Font("Segoe UI Semibold", 9f);
         DoubleBuffered = true;
     }
@@ -806,7 +1014,8 @@ internal sealed class RoundedButton : Button
     internal void ApplyTheme(ThemePalette theme)
     {
         palette = theme;
-        MinimumSize = new Size(0, ThemePalette.Scale(this, 32));
+        Padding = new(ThemePalette.Scale(this, 12), ThemePalette.Scale(this, 5), ThemePalette.Scale(this, 12), ThemePalette.Scale(this, 5));
+        MinimumSize = new Size(0, ThemePalette.Scale(this, 36));
         Invalidate();
     }
 
@@ -889,7 +1098,7 @@ internal sealed class RoundedButton : Button
         }
 
         var rect = new Rectangle(0, 0, Width - 1, Height - 1);
-        using var path = UiDraw.RoundedRect(rect, ThemePalette.Scale(this, 7));
+        using var path = UiDraw.RoundedRect(rect, ThemePalette.Scale(this, 8));
         if (usePrimaryGradient)
         {
             var top = UiAnimator.LerpColor(palette.AccentLight, palette.Accent, hoverT * 0.5f);
@@ -925,6 +1134,7 @@ internal sealed class HeroSummaryCard : Control
     private string activeName = "—";
     private string activeSubtitle = Strings.T("Scanning network interfaces…");
     private string adapterKind = "Ethernet";
+    private string healthBadge = "";
     private Color accent = ThemePalette.DarkTheme.Accent;
     private int? score;
     private float displayedScore;
@@ -939,7 +1149,8 @@ internal sealed class HeroSummaryCard : Control
     private readonly object scoreAnimKey = new();
     private readonly Font nameFont = new("Segoe UI Semibold", 15f);
     private readonly Font subFont = new("Segoe UI", 8.5f);
-    private readonly Font scoreNumFont = new("Segoe UI Bold", 15f, FontStyle.Bold);
+    private readonly Font scoreNumFont = new("Segoe UI Bold", 13.5f, FontStyle.Bold);
+    private readonly Font scoreSubFont = new("Segoe UI Semibold", 7f);
     private readonly Font kpiLabelFont = new("Segoe UI Semibold", 7.5f);
     private readonly Font kpiValFont = new("Segoe UI Semibold", 11.5f);
     private readonly Font kpiSubFont = new("Segoe UI", 8f);
@@ -965,11 +1176,13 @@ internal sealed class HeroSummaryCard : Control
         string kind,
         Color statusAccent,
         int? scoreValue,
-        (string Label, string Value, string Sub, Color Tint)[] metrics)
+        (string Label, string Value, string Sub, Color Tint)[] metrics,
+        string? healthLabel = null)
     {
         activeName = name;
         activeSubtitle = subtitle;
         adapterKind = kind;
+        healthBadge = healthLabel ?? "";
         accent = statusAccent;
         kpis = metrics;
 
@@ -1013,49 +1226,79 @@ internal sealed class HeroSummaryCard : Control
             g.DrawPath(border, cardPath);
 
         var padX = ThemePalette.Scale(this, 16);
-        var topBandH = ThemePalette.Scale(this, 52);
+        var topBandH = ThemePalette.Scale(this, 66);
 
-        // Subtle icon chip + Active Name & Subtitle
-        var chipDim = ThemePalette.Scale(this, 34);
-        var chipRect = new Rectangle(padX, (topBandH - chipDim) / 2 + 2, chipDim, chipDim);
-        using (var chipPath = UiDraw.RoundedRect(chipRect, ThemePalette.Scale(this, 9)))
-        using (var chipFill = new SolidBrush(Color.FromArgb(palette.Dark ? 36 : 26, accent)))
-            g.FillPath(chipFill, chipPath);
-        var glyphDim = ThemePalette.Scale(this, 18);
-        var glyphRect = new Rectangle(chipRect.X + (chipDim - glyphDim) / 2, chipRect.Y + (chipDim - glyphDim) / 2, glyphDim, glyphDim);
-        UiDraw.DrawAdapterGlyph(g, glyphRect, adapterKind, accent);
+        // Subtle ambient radial accent wash behind the hero icon tile in Dark mode
+        if (palette.Dark && Width > 60)
+        {
+            using var washPath = new GraphicsPath();
+            var washSize = ThemePalette.Scale(this, 150);
+            washPath.AddEllipse(-ThemePalette.Scale(this, 24), -ThemePalette.Scale(this, 30), washSize, washSize);
+            using var wash = new PathGradientBrush(washPath)
+            {
+                CenterColor = Color.FromArgb(28, accent),
+                SurroundColors = [Color.FromArgb(0, accent)]
+            };
+            var prevClip = g.Clip;
+            g.SetClip(cardPath, CombineMode.Intersect);
+            g.FillPath(wash, washPath);
+            g.Clip = prevClip;
+        }
 
-        var scoreAreaW = ThemePalette.Scale(this, 118);
-        var titleX = chipRect.Right + ThemePalette.Scale(this, 12);
-        var titleW = Math.Max(60, Width - titleX - scoreAreaW - padX);
-        var nameRect = new Rectangle(titleX, ThemePalette.Scale(this, 8), titleW, ThemePalette.Scale(this, 24));
-        var subRect = new Rectangle(titleX, nameRect.Bottom, titleW, ThemePalette.Scale(this, 18));
+        // Flagship glowing glass squircle icon tile
+        var chipDim = ThemePalette.Scale(this, 46);
+        var chipRect = new Rectangle(padX, (topBandH - chipDim) / 2 + ThemePalette.Scale(this, 2), chipDim, chipDim);
+        UiDraw.DrawAdapterTile(g, chipRect, adapterKind, accent, palette, hero: true);
+
+        // Right circular Quality Score Gauge Ring
+        var ringDim = ThemePalette.Scale(this, 56);
+        var scoreRight = Width - padX;
+        var ringRect = new Rectangle(scoreRight - ringDim, (topBandH - ringDim) / 2 + ThemePalette.Scale(this, 2), ringDim, ringDim);
+        var scoreColor = score is >= 85 ? palette.Success : score is >= 70 ? palette.Accent :
+            score is >= 50 ? palette.Warning : score is not null ? palette.Danger : palette.TextMuted;
+        var ringStroke = Math.Max(3.5f, ThemePalette.Scale(this, 4));
+        var arcInset = (int)Math.Ceiling(ringStroke / 2f) + 1;
+        var arcRect = Rectangle.Inflate(ringRect, -arcInset, -arcInset);
+
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        using (var trackPen = new Pen(Color.FromArgb(palette.Dark ? 160 : 210, palette.Border), ringStroke))
+            g.DrawEllipse(trackPen, arcRect);
+        if (score.HasValue)
+        {
+            var sweep = 360f * Math.Clamp(displayedScore, 0f, 100f) / 100f;
+            if (palette.Dark && sweep > 1f)
+            {
+                using var glowArcPen = new Pen(Color.FromArgb(52, scoreColor), ringStroke * 2.1f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawArc(glowArcPen, arcRect, -90f, sweep);
+            }
+            using var valArcPen = new Pen(scoreColor, ringStroke) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawArc(valArcPen, arcRect, -90f, Math.Max(4f, sweep));
+        }
+
+        if (!string.IsNullOrWhiteSpace(healthBadge))
+        {
+            var numRect = new Rectangle(ringRect.X + 4, ringRect.Y + ThemePalette.Scale(this, 10), ringRect.Width - 8, ThemePalette.Scale(this, 22));
+            var capRect = new Rectangle(ringRect.X + 4, numRect.Bottom - ThemePalette.Scale(this, 2), ringRect.Width - 8, ThemePalette.Scale(this, 14));
+            TextRenderer.DrawText(g, score is { } s ? s.ToString() : "—", scoreNumFont, numRect, scoreColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, healthBadge, scoreSubFont, capRect, palette.TextSecondary,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+        else
+        {
+            TextRenderer.DrawText(g, score is { } s ? s.ToString() : "—", scoreNumFont, ringRect, scoreColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+
+        // Active Name & Subtitle
+        var titleX = chipRect.Right + ThemePalette.Scale(this, 14);
+        var titleW = Math.Max(60, ringRect.Left - titleX - ThemePalette.Scale(this, 10));
+        var nameRect = new Rectangle(titleX, ThemePalette.Scale(this, 12), titleW, ThemePalette.Scale(this, 26));
+        var subRect = new Rectangle(titleX, nameRect.Bottom + ThemePalette.Scale(this, 1), titleW, ThemePalette.Scale(this, 18));
         TextRenderer.DrawText(g, activeName, nameFont, nameRect, palette.TextPrimary,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         TextRenderer.DrawText(g, activeSubtitle, subFont, subRect, palette.TextSecondary,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-
-        // Right Score indicator + mini bar
-        var scoreColor = score is >= 85 ? palette.Success : score is >= 70 ? palette.Accent :
-            score is >= 50 ? palette.Warning : score is not null ? palette.Danger : palette.TextMuted;
-        var scoreRight = Width - padX;
-        var scoreTextRect = new Rectangle(scoreRight - scoreAreaW, ThemePalette.Scale(this, 8), scoreAreaW, ThemePalette.Scale(this, 24));
-        TextRenderer.DrawText(g, score is { } s ? $"{s} / 100" : "—", scoreNumFont, scoreTextRect, scoreColor,
-            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-
-        var barW = ThemePalette.Scale(this, 94);
-        var barH = Math.Max(4, ThemePalette.Scale(this, 5));
-        var barRect = new Rectangle(scoreRight - barW, scoreTextRect.Bottom + ThemePalette.Scale(this, 4), barW, barH);
-        using (var track = UiDraw.RoundedRect(barRect, barH / 2))
-        using (var trackBrush = new SolidBrush(palette.Border))
-            g.FillPath(trackBrush, track);
-        if (score.HasValue)
-        {
-            var fw = Math.Max(barH, (int)Math.Round(barW * Math.Clamp(displayedScore, 0f, 100f) / 100.0));
-            using var fillPath = UiDraw.RoundedRect(new Rectangle(barRect.X, barRect.Y, fw, barH), barH / 2);
-            using var fillBrush = new SolidBrush(scoreColor);
-            g.FillPath(fillBrush, fillPath);
-        }
 
         // Whisper-thin horizontal hairline
         var dividerY = topBandH + ThemePalette.Scale(this, 4);
@@ -1064,8 +1307,8 @@ internal sealed class HeroSummaryCard : Control
 
         // Bottom 4 borderless inline KPIs
         if (kpis.Length == 0) return;
-        var kpiTop = dividerY + ThemePalette.Scale(this, 8);
-        var kpiH = Math.Max(34, Height - kpiTop - ThemePalette.Scale(this, 8));
+        var kpiTop = dividerY + ThemePalette.Scale(this, 7);
+        var kpiH = Math.Max(34, Height - kpiTop - ThemePalette.Scale(this, 7));
         var usableW = Math.Max(100, Width - padX * 2);
         var colW = usableW / kpis.Length;
         using var vLine = new Pen(Color.FromArgb(palette.Dark ? 90 : 140, palette.Border), 1f);
@@ -1082,7 +1325,11 @@ internal sealed class HeroSummaryCard : Control
             var valH = ThemePalette.Scale(this, 22);
             var item = kpis[i];
 
-            TextRenderer.DrawText(g, item.Label, kpiLabelFont, new Rectangle(innerX, kpiTop, innerW, lblH), palette.TextMuted,
+            var dotD = Math.Max(5, ThemePalette.Scale(this, 5));
+            using (var dotBrush = new SolidBrush(item.Tint))
+                g.FillEllipse(dotBrush, innerX, kpiTop + (lblH - dotD) / 2, dotD, dotD);
+            var lblOffset = dotD + ThemePalette.Scale(this, 5);
+            TextRenderer.DrawText(g, item.Label, kpiLabelFont, new Rectangle(innerX + lblOffset, kpiTop, Math.Max(20, innerW - lblOffset), lblH), palette.TextMuted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             TextRenderer.DrawText(g, item.Value, kpiValFont, new Rectangle(innerX, kpiTop + lblH, innerW, valH), palette.TextPrimary,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
@@ -1099,6 +1346,7 @@ internal sealed class HeroSummaryCard : Control
             nameFont.Dispose();
             subFont.Dispose();
             scoreNumFont.Dispose();
+            scoreSubFont.Dispose();
             kpiLabelFont.Dispose();
             kpiValFont.Dispose();
             kpiSubFont.Dispose();
@@ -1174,20 +1422,21 @@ internal sealed class SegmentedBar : Control
 
     private void RecalcSize()
     {
-        var pad = ThemePalette.Scale(this, 28);
-        var totalW = 8;
+        var pad = ThemePalette.Scale(this, 30);
+        var totalW = ThemePalette.Scale(this, 8);
         foreach (var label in items)
         {
             var sz = TextRenderer.MeasureText(label, Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix);
-            totalW += Math.Max(ThemePalette.Scale(this, 76), sz.Width + pad);
+            totalW += Math.Max(ThemePalette.Scale(this, 80), sz.Width + pad);
         }
-        Size = new Size(Math.Max(ThemePalette.Scale(this, 180), totalW), ThemePalette.Scale(this, 32));
+        Size = new Size(Math.Max(ThemePalette.Scale(this, 190), totalW), ThemePalette.Scale(this, 36));
     }
 
     private Rectangle SegmentRect(int index)
     {
         if (items.Length == 0) return Rectangle.Empty;
-        var inner = new Rectangle(3, 3, Math.Max(1, Width - 6), Math.Max(1, Height - 6));
+        var inset = ThemePalette.Scale(this, 3);
+        var inner = new Rectangle(inset, inset, Math.Max(1, Width - inset * 2), Math.Max(1, Height - inset * 2));
         var segW = inner.Width / items.Length;
         var x = inner.X + index * segW;
         var w = index == items.Length - 1 ? inner.Right - x : segW;
@@ -1247,7 +1496,8 @@ internal sealed class SegmentedBar : Control
         // Smoothly sliding active pill
         if (items.Length > 0 && selectedIndex >= 0)
         {
-            var inner = new Rectangle(3, 3, Math.Max(1, Width - 6), Math.Max(1, Height - 6));
+            var inset = ThemePalette.Scale(this, 3);
+            var inner = new Rectangle(inset, inset, Math.Max(1, Width - inset * 2), Math.Max(1, Height - inset * 2));
             var segW = (float)inner.Width / items.Length;
             var pillX = (int)Math.Round(inner.X + animatedIndex * segW);
             var pillW = (int)Math.Round(segW);
@@ -1255,6 +1505,11 @@ internal sealed class SegmentedBar : Control
             using var pillPath = UiDraw.RoundedRect(pillRect, ThemePalette.Scale(this, 6));
             using var pillGrad = new LinearGradientBrush(pillRect, palette.AccentLight, palette.Accent, LinearGradientMode.Vertical);
             g.FillPath(pillGrad, pillPath);
+            if (pillRect.Width > 16)
+            {
+                using var sheen = new Pen(Color.FromArgb(60, Color.White), 1f);
+                g.DrawLine(sheen, pillRect.X + 6, pillRect.Y + 1, pillRect.Right - 6, pillRect.Y + 1);
+            }
         }
 
         for (var i = 0; i < items.Length; i++)
@@ -1287,7 +1542,7 @@ internal sealed class ToggleSwitch : CheckBox
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         AutoSize = false;
         Cursor = Cursors.Hand;
-        Height = 26;
+        Height = 32;
         Width = 260;
         Font = new Font("Segoe UI", 9.25f);
     }
@@ -1297,7 +1552,7 @@ internal sealed class ToggleSwitch : CheckBox
         palette = theme;
         BackColor = theme.Surface;
         ForeColor = theme.TextPrimary;
-        Height = Math.Max(ThemePalette.Scale(this, 26), Font.Height + ThemePalette.Scale(this, 8));
+        Height = Math.Max(ThemePalette.Scale(this, 32), Font.Height + ThemePalette.Scale(this, 10));
         Invalidate();
     }
 
@@ -1331,8 +1586,8 @@ internal sealed class ToggleSwitch : CheckBox
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Parent?.BackColor ?? palette.Surface);
 
-        var trackW = ThemePalette.Scale(this, 42);
-        var trackH = ThemePalette.Scale(this, 22);
+        var trackW = ThemePalette.Scale(this, 44);
+        var trackH = ThemePalette.Scale(this, 24);
         var trackY = (Height - trackH) / 2;
         var trackRect = new Rectangle(1, trackY, trackW, trackH);
         using var trackPath = UiDraw.RoundedRect(trackRect, trackH / 2);
@@ -1390,15 +1645,39 @@ internal sealed class FluentTabControl : TabControl
     internal void ApplyTheme(ThemePalette theme)
     {
         palette = theme;
-        ItemSize = new Size(ThemePalette.Scale(this, 168), ThemePalette.Scale(this, 36));
         BackColor = theme.Canvas;
         foreach (TabPage page in TabPages)
         {
             page.BackColor = theme.Canvas;
             page.ForeColor = theme.TextPrimary;
         }
-        SyncIndicatorImmediate();
+        UpdateTabSizes();
         Invalidate();
+    }
+
+    private void UpdateTabSizes()
+    {
+        var tabH = ThemePalette.Scale(this, 40);
+        var maxW = ThemePalette.Scale(this, 176);
+        var minW = ThemePalette.Scale(this, 92);
+        var tabW = TabCount > 0 && Width > ThemePalette.Scale(this, 80)
+            ? Math.Clamp((Width - ThemePalette.Scale(this, 8)) / TabCount, minW, maxW)
+            : ThemePalette.Scale(this, 152);
+        if (ItemSize.Width != tabW || ItemSize.Height != tabH)
+            ItemSize = new Size(tabW, tabH);
+        SyncIndicatorImmediate();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        UpdateTabSizes();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        UpdateTabSizes();
     }
 
     private void SyncIndicatorImmediate()
