@@ -9,9 +9,9 @@ internal sealed class DownloadSuggestToast : Form
     private const int BaseHeight = 102;
 
     private readonly System.Windows.Forms.Timer countdownTimer = new() { Interval = 100 };
-    private readonly RoundedButton fastButton = new() { Text = Strings.T("Fast Download"), Variant = ButtonVariant.Primary, AutoSize = false };
-    private readonly RoundedButton optionsButton = new() { Text = Strings.T("Options…"), Variant = ButtonVariant.Default, AutoSize = false };
-    private readonly RoundedButton closeButton = new() { Text = "×", Variant = ButtonVariant.Ghost, AutoSize = false };
+    private readonly RoundedButton fastButton = new() { Text = Strings.T("Fast Download"), Variant = ButtonVariant.Primary, AutoSize = false, TabStop = false };
+    private readonly RoundedButton optionsButton = new() { Text = Strings.T("Options…"), Variant = ButtonVariant.Default, AutoSize = false, TabStop = false };
+    private readonly RoundedButton closeButton = new() { Text = "×", Variant = ButtonVariant.Ghost, AutoSize = false, TabStop = false };
 
     private Font titleFont = new("Segoe UI Semibold", 9.5f);
     private Font subFont = new("Segoe UI", 8.25f);
@@ -38,7 +38,6 @@ internal sealed class DownloadSuggestToast : Form
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
-        TopMost = true;
         DoubleBuffered = true;
         AutoScaleMode = AutoScaleMode.Dpi;
         Cursor = Cursors.SizeAll;

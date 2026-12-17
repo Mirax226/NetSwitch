@@ -4,6 +4,68 @@ internal static class AdditionalCases
 {
     internal static IEnumerable<(string, Action)> Build()
     {
+        yield return ("ScheduleEvaluator handles same-day windows, overnight wraps, days of week, and point triggers", () =>
+        {
+            var nightly = new ScheduleRule("r1", "Nightly", true, "02:00", "07:00", [], "mob", "Mobile", true);
+            var overnightMon = new ScheduleRule("r2", "Late", true, "23:00", "07:00", [(int)DayOfWeek.Monday], "eth", "Fiber", true);
+            var point = new ScheduleRule("r3", "SwitchAt2", true, "02:00", null, [], "mob", "Mobile", true);
+            var disabled = new ScheduleRule("r4", "Off", false, "02:00", "07:00", [], "mob", "Mobile", true);
+
+            // Tuesday 03:30 matches nightly
+            var tue0330 = new DateTimeOffset(2026, 12, 15, 3, 30, 0, TimeSpan.Zero); // Tuesday
+            Require(tue0330.DayOfWeek == DayOfWeek.Tuesday);
+            Require(ScheduleEvaluator.IsInWindow(nightly, tue0330));
+            Require(!ScheduleEvaluator.IsInWindow(disabled, tue0330));
+            // Tuesday 03:30 ALSO matches Monday's overnight window (23:00 Mon -> 07:00 Tue)
+            Require(ScheduleEvaluator.IsInWindow(overnightMon, tue0330));
+            // Tuesday 23:30 must NOT match Monday's overnight window
+            var tue2330 = new DateTimeOffset(2026, 12, 15, 23, 30, 0, TimeSpan.Zero);
+            Require(!ScheduleEvaluator.IsInWindow(overnightMon, tue2330));
+            // Monday 23:30 MUST match Monday's overnight window
+            var mon2330 = new DateTimeOffset(2026, 12, 14, 23, 30, 0, TimeSpan.Zero);
+            Require(ScheduleEvaluator.IsInWindow(overnightMon, mon2330));
+
+            // Point trigger fires once per day within 15-min window
+            var at0204 = new DateTimeOffset(2026, 12, 15, 2, 4, 0, TimeSpan.Zero);
+            var fired = new Dictionary<string, DateOnly>();
+            var ev1 = ScheduleEvaluator.Evaluate([point], at0204, fired);
+            Require(ev1.TriggeredPointRule?.Id == "r3");
+            fired["r3"] = DateOnly.FromDateTime(at0204.LocalDateTime);
+            var ev2 = ScheduleEvaluator.Evaluate([point], at0204.AddMinutes(3), fired);
+            Require(ev2.TriggeredPointRule is null);
+        });
+        yield return ("AppVersion and UpdateSourceParser parse SemVer, GitHub releases, manifests, hashes, and local packages", () =>
+        {
+            Require(AppVersion.IsNewer("2.3.0", "2.2.0"));
+            Require(AppVersion.IsNewer("v2.10.0", "2.3.0"));
+            Require(!AppVersion.IsNewer("2.3.0", "2.3.0"));
+            Require(!AppVersion.IsNewer("2.2.9", "2.3.0"));
+
+            var gh1 = UpdateSourceParser.NormalizeEndpoint("mirax/NetSwitch");
+            Require(gh1.Kind == "GitHubReleases" && gh1.Resolved == "https://api.github.com/repos/mirax/NetSwitch/releases/latest");
+            var gh2 = UpdateSourceParser.NormalizeEndpoint("https://github.com/mirax/NetSwitch/releases");
+            Require(gh2.Kind == "GitHubReleases" && gh2.Resolved == "https://api.github.com/repos/mirax/NetSwitch/releases/latest");
+            var cust = UpdateSourceParser.NormalizeEndpoint("https://example.com/update.json");
+            Require(cust.Kind == "CustomManifest" && cust.Resolved == "https://example.com/update.json");
+            var loc = UpdateSourceParser.NormalizeEndpoint(@"C:\Updates\NetSwitch");
+            Require(loc.Kind == "LocalFolder");
+
+            var ghJson = """{"tag_name":"v2.4.0","body":"Fast update","assets":[{"name":"SHA256SUMS.txt","browser_download_url":"https://dl/SHA256SUMS.txt","size":128},{"name":"NetSwitch-2.4.0-win-x64.zip","browser_download_url":"https://dl/NetSwitch-2.4.0-win-x64.zip","size":46000000}]}""";
+            var parsedGh = UpdateSourceParser.ParseGitHubReleaseJson(ghJson);
+            Require(parsedGh is { Version: "2.4.0", FileName: "NetSwitch-2.4.0-win-x64.zip", SumsUrl: "https://dl/SHA256SUMS.txt" });
+
+            var hash = new string('A', 64);
+            var sums = $"{hash}  NetSwitch-2.4.0-win-x64.zip\n";
+            Require(UpdateSourceParser.ExtractHashFromSums(sums, "NetSwitch-2.4.0-win-x64.zip") == hash);
+            Require(UpdateSourceParser.VerifySha256(hash.ToLowerInvariant(), hash));
+            Require(!UpdateSourceParser.VerifySha256(new string('B', 64), hash));
+
+            var manifest = UpdateSourceParser.ParseCustomManifestJson("""{"version":"2.5.0","downloadUrl":"https://dl/ns.zip","sha256":"abc","notes":"ok"}""");
+            Require(manifest is { Version: "2.5.0", DownloadUrl: "https://dl/ns.zip", Sha256: "abc" });
+
+            var newest = UpdateSourceParser.FindNewestLocalPackage([@"C:\NetSwitch-2.2.0-win-x64.zip", @"C:\NetSwitch-2.4.1-win-x64.zip"], "2.3.0");
+            Require(newest is { Version: "2.4.1", IsLocalFile: true });
+        });
         yield return ("Localization covers Persian keys, formatting, and English fallback", () =>
         {
             var prev = Strings.CurrentLanguage;

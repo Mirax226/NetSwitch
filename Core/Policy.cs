@@ -108,6 +108,10 @@ public sealed record Settings
     [Browsable(false)] public string SwitchHookCommand { get; set; } = "";
     [Browsable(false)] public bool LocationProfilesEnabled { get; set; } = true;
     [Browsable(false)] public List<LocationProfile> LocationProfiles { get; set; } = [];
+    [Browsable(false)] public bool SchedulesEnabled { get; set; } = true;
+    [Browsable(false)] public List<ScheduleRule> Schedules { get; set; } = [];
+    [Browsable(false)] public bool AutoCheckUpdatesEnabled { get; set; } = true;
+    [Browsable(false)] public string UpdateSourceUrl { get; set; } = "";
     [Browsable(false)] public bool AppUsageTrackingEnabled { get; set; } = true;
     [Browsable(false)] public bool BackgroundSpikeAlertEnabled { get; set; } = true;
     [Browsable(false)] public double SpikeAlertMbPerSec { get; set; } = 5.0;
@@ -156,6 +160,7 @@ public sealed record Settings
         Adapters = Adapters.ToDictionary(pair => pair.Key, pair => pair.Value with { }),
         Targets = Targets.Select(target => target with { }).ToList(),
         LocationProfiles = (LocationProfiles ?? []).Select(p => p with { }).ToList(),
+        Schedules = (Schedules ?? []).Select(s => s with { DaysOfWeek = [.. (s.DaysOfWeek ?? [])] }).ToList(),
         CustomWatchlist = (CustomWatchlist ?? []).Select(w => w with { }).ToList()
     };
 }

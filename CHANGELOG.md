@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.3.0 — 2026-12-17
+
+### Built-In In-App Self-Updater, Scheduled Internet Switching, and Effortless Connection Naming
+- **In-App Self-Updater (`Core/Updater.cs`, `App/AppUpdater.cs`, `App/UpdateDialog.cs`)**:
+  - Update NetSwitch directly from inside the app without manually replacing files: supports **GitHub Releases** (`owner/repo` or URL), **Custom JSON Manifest URLs**, **Local/Shared Folders**, and one-click **Install from Local ZIP / EXE…**.
+  - Downloads with live progress, verifies optional **SHA-256** checksums and PE executable headers, backs up the current binary (`.bak` with automatic rollback on failure), swaps in-place, and relaunches seamlessly via `--handoff`.
+  - Optional background update check on startup (`AutoCheckUpdatesEnabled`), clickable version badge (`v2.3`) in Dashboard header, Tray menu shortcut, and Settings button.
+- **Scheduled Internet Switching (`Core/Schedule.cs`, `App/ScheduleDialog.cs`, `Ctrl+L`)**:
+  - Create time-based switching rules (e.g. **02:00 → 07:00** nightly packages, overnight windows like **23:00 → 07:00**, or one-time daily triggers like **At 02:00**) with day-of-week selection (*Every Day / Weekdays / Weekends / individual days*) and optional automatic fallback if the scheduled connection goes offline.
+  - Includes a one-click **`+ Nightly (02:00–07:00)`** quick preset, live **Active Now** status badges, and an active schedule pill in the Dashboard header.
+- **Effortless Custom Connection Naming (`App/ConnectionNamesDialog.cs`, `F2`)**:
+  - Added a dedicated **`Rename` (`تغییر نام`)** button right in the Dashboard bottom bar (`F2` shortcut) plus a unified **Connection Names** manager dialog (`Settings → Connection Names…` and Tray menu) to assign friendly custom names (e.g., *Home Fiber*, *Irancell Nightly*) that appear everywhere across Dashboard, Schedules, Tray Flyout, Mini Widget, Download Manager, and Toasts.
+
 ## v2.2.0 — 2026-12-17
 
 ### Complete Persian Localization, Configurable Disconnect Sound & Volume, Resizable/Repositionable Non-Focus-Stealing Popups, and Bug Fixes

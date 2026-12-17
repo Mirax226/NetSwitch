@@ -37,7 +37,8 @@ internal static class Program
             ("FluentStepper, InsightsDialog (5 tabs), and SwitchToast render in dark and light themes", V2UiComponentsTest),
             ("Multi-WAN Download Manager completes HTTP Range download byte-accurately and renders UI", DownloadManagerTest),
             ("Popups never steal focus, support position/size customization, and sound volume scales PCM", V22SoundPopupAndFocusTest),
-            ("Full Persian UI localizes Dashboard, Settings, Flyout, Insights, Diagnostics, History, and Downloader", V22PersianUiTest)
+            ("Full Persian UI localizes Dashboard, Settings, Flyout, Insights, Diagnostics, History, and Downloader", V22PersianUiTest),
+            ("In-app updater stages ZIP packages safely and Schedule/ConnectionNames dialogs render in English and Persian", V23UpdaterScheduleAndNamingTest)
         };
         var errors = 0;
         var blocked = 0;
@@ -967,6 +968,123 @@ internal static class Program
                 SaveFormShot(toast, Path.Combine(captureDir, "switch-toast-persian-dark.png"));
             }
             toast.Hide();
+        }
+        finally
+        {
+            Strings.CurrentLanguage = prevLang;
+        }
+    }
+
+    private static void V23UpdaterScheduleAndNamingTest()
+    {
+        // 1. Preferences.Validate for ScheduleRule
+        var validate = Type("Preferences").GetMethod("Validate", Internal)!;
+        var validRule = new ScheduleRule("s1", "Nightly", true, "02:00", "07:00", [0, 6], "eth-1", "Home Fiber", true);
+        var validSettings = new Settings { Schedules = [validRule], UpdateSourceUrl = "mirax/NetSwitch" };
+        Require(Equals(validate.Invoke(null, [validSettings]), validSettings), "Valid schedule settings were rejected.");
+
+        foreach (var bad in new[]
+        {
+            new Settings { Schedules = [validRule with { StartTime = "25:99" }] },
+            new Settings { Schedules = [validRule with { EndTime = "99:00" }] },
+            new Settings { Schedules = [validRule with { DaysOfWeek = [9] }] },
+            new Settings { Schedules = [validRule with { AdapterId = "" }] }
+        })
+        {
+            var threw = false;
+            try { validate.Invoke(null, [bad]); }
+            catch (TargetInvocationException ex) when (ex.InnerException is InvalidDataException) { threw = true; }
+            Require(threw, "Invalid ScheduleRule should have failed validation.");
+        }
+
+        // 2. AppUpdater local ZIP staging & script generation (isolated temp dir)
+        var tempDir = Directory.CreateTempSubdirectory("NetSwitch-upd-test-");
+        try
+        {
+            var zipPath = Path.Combine(tempDir.FullName, "NetSwitch-2.9.0-win-x64.zip");
+            var stagingDir = Path.Combine(tempDir.FullName, "staging");
+            using (var archive = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                var entry = archive.CreateEntry("NetSwitch.exe");
+                using var es = entry.Open();
+                var mockPe = new byte[128];
+                mockPe[0] = (byte)'M';
+                mockPe[1] = (byte)'Z';
+                es.Write(mockPe);
+            }
+
+            var updaterType = Type("AppUpdater");
+            var stageMethod = updaterType.GetMethod("StageFromLocalFileAsync", Internal, [typeof(string), typeof(string), typeof(long), typeof(CancellationToken)])!;
+            var stageTask = (Task)stageMethod.Invoke(null, [zipPath, stagingDir, 64L, CancellationToken.None])!;
+            stageTask.GetAwaiter().GetResult();
+            var staged = stageTask.GetType().GetProperty("Result")!.GetValue(stageTask)!;
+            var stagedVer = (string)staged.GetType().GetProperty("Version")!.GetValue(staged)!;
+            var stagedExe = (string)staged.GetType().GetProperty("StagedExePath")!.GetValue(staged)!;
+            Require(stagedVer == "2.9.0" && File.Exists(stagedExe), $"Staged update mismatch: ver={stagedVer}");
+
+            var script = (string)updaterType.GetMethod("BuildApplyScript", Internal)!.Invoke(null, [12345, stagedExe, @"C:\Apps\NetSwitch.exe", "--handoff --arm"])!;
+            Require(script.Contains("$pidToWait = 12345") && script.Contains(".bak") && script.Contains("--handoff --arm"),
+                "Generated update apply script is missing expected safety steps.");
+        }
+        finally
+        {
+            try { tempDir.Delete(recursive: true); } catch { }
+        }
+
+        // 3. Render UpdateDialog, ScheduleDialog, and ConnectionNamesDialog in English & Persian
+        var prevLang = Strings.CurrentLanguage;
+        var captureDir = Environment.GetEnvironmentVariable("NETSWITCH_CAPTURE_DIR");
+        try
+        {
+            var knownType = Type("KnownConnectionItem");
+            var listKnownType = typeof(List<>).MakeGenericType(knownType);
+            var knownList = Activator.CreateInstance(listKnownType)!;
+            var addKnown = listKnownType.GetMethod("Add")!;
+            addKnown.Invoke(knownList, [Activator.CreateInstance(knownType, "eth-1", "Home Fiber", "Ethernet", "Ethernet")]);
+            addKnown.Invoke(knownList, [Activator.CreateInstance(knownType, "mob-1", "Irancell Nightly", "USB Hotspot", "USB tethering")]);
+            var aliases = new Dictionary<string, string> { ["eth-1"] = "Home Fiber", ["mob-1"] = "Irancell Nightly" };
+            var rules = new List<ScheduleRule> { new("s1", "Nightly Package", true, "02:00", "07:00", [], "mob-1", "Irancell Nightly", true) };
+
+            foreach (var lang in new[] { "English", "فارسی" })
+            {
+                Strings.CurrentLanguage = lang;
+                var suffix = lang == "فارسی" ? "persian" : "english";
+
+                Action<string, bool> noopSave = (_, _) => { };
+                Action<string> noopApply = _ => { };
+                using var updDlg = (Form)Activator.CreateInstance(Type("UpdateDialog"), Internal, null,
+                    ["mirax/NetSwitch", true, null, true, noopSave, noopApply], null)!;
+                _ = updDlg.Handle;
+                if (lang == "فارسی") Require(updDlg.Text == "به‌روزرسانی NetSwitch", $"UpdateDialog not localized: {updDlg.Text}");
+
+                using var schedDlg = (Form)Activator.CreateInstance(Type("ScheduleDialog"), Internal, null,
+                    [true, rules, knownList, true], null)!;
+                _ = schedDlg.Handle;
+                if (lang == "فارسی") Require(schedDlg.Text == "زمان‌بندی سوییچ اینترنت", $"ScheduleDialog not localized: {schedDlg.Text}");
+
+                using var namesDlg = (Form)Activator.CreateInstance(Type("ConnectionNamesDialog"), Internal, null,
+                    [knownList, aliases, true], null)!;
+                _ = namesDlg.Handle;
+                if (lang == "فارسی") Require(namesDlg.Text == "نام‌گذاری شبکه‌ها", $"ConnectionNamesDialog not localized: {namesDlg.Text}");
+
+                if (!string.IsNullOrWhiteSpace(captureDir))
+                {
+                    Directory.CreateDirectory(captureDir);
+                    foreach (var (form, name) in new (Form, string)[]
+                    {
+                        (updDlg, $"update-{suffix}.png"),
+                        (schedDlg, $"schedule-{suffix}.png"),
+                        (namesDlg, $"names-{suffix}.png")
+                    })
+                    {
+                        form.StartPosition = FormStartPosition.Manual;
+                        form.Location = new Point(-32000, -32000);
+                        form.Show();
+                        SaveFormShot(form, Path.Combine(captureDir, name));
+                        form.Hide();
+                    }
+                }
+            }
         }
         finally
         {

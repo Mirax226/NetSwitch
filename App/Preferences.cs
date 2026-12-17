@@ -26,7 +26,8 @@ internal static class Preferences
     {
         ManualAdapterId = null,
         Priority = [],
-        Adapters = []
+        Adapters = [],
+        Schedules = []
     };
 
     internal static Settings MergeImported(Settings current, Settings imported)
@@ -37,7 +38,8 @@ internal static class Preferences
             Mode = current.Mode,
             ManualAdapterId = current.ManualAdapterId,
             Priority = [.. current.Priority],
-            Adapters = current.Adapters.ToDictionary(pair => pair.Key, pair => pair.Value with { })
+            Adapters = current.Adapters.ToDictionary(pair => pair.Key, pair => pair.Value with { }),
+            Schedules = (current.Schedules ?? []).Select(s => s with { DaysOfWeek = [.. (s.DaysOfWeek ?? [])] }).ToList()
         };
     }
 
@@ -66,6 +68,11 @@ internal static class Preferences
             !double.IsFinite(settings.DownloadSpeedLimitMbPerSec) || settings.DownloadSpeedLimitMbPerSec is < 0 or > 500 ||
             !double.IsFinite(settings.SpikeAlertMbPerSec) || settings.SpikeAlertMbPerSec is < 0.5 or > 500 ||
             settings.Priority is null || settings.LocationProfiles is null || settings.CustomWatchlist is null ||
+            settings.Schedules is null || settings.UpdateSourceUrl is null ||
+            settings.Schedules.Any(r => r is null || string.IsNullOrWhiteSpace(r.AdapterId) ||
+                !ScheduleEvaluator.TryParseTime(r.StartTime, out _) ||
+                (!string.IsNullOrWhiteSpace(r.EndTime) && !ScheduleEvaluator.TryParseTime(r.EndTime, out _)) ||
+                (r.DaysOfWeek is not null && r.DaysOfWeek.Any(d => d is < 0 or > 6))) ||
             settings.Adapters is null || settings.Adapters.Any(pair => pair.Value is null || pair.Value.Alias is null))
             throw new InvalidDataException("A monitoring setting is outside its supported range.");
 

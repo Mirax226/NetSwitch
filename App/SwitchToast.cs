@@ -11,8 +11,8 @@ internal sealed class SwitchToast : Form
     private Action onUndo;
     private Action<Point>? onMoved;
     private readonly System.Windows.Forms.Timer countdownTimer = new() { Interval = 100 };
-    private readonly RoundedButton undoButton = new() { Text = Strings.T("Undo"), Variant = ButtonVariant.Primary, AutoSize = false };
-    private readonly RoundedButton closeButton = new() { Text = "×", Variant = ButtonVariant.Ghost, AutoSize = false };
+    private readonly RoundedButton undoButton = new() { Text = Strings.T("Undo"), Variant = ButtonVariant.Primary, AutoSize = false, TabStop = false };
+    private readonly RoundedButton closeButton = new() { Text = "×", Variant = ButtonVariant.Ghost, AutoSize = false, TabStop = false };
     private Font titleFont = new("Segoe UI Semibold", 9.5f);
     private Font subFont = new("Segoe UI", 8.25f);
 
@@ -35,7 +35,6 @@ internal sealed class SwitchToast : Form
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
-        TopMost = true;
         DoubleBuffered = true;
         AutoScaleMode = AutoScaleMode.Dpi;
         Cursor = Cursors.SizeAll;

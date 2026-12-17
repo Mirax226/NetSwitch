@@ -38,7 +38,6 @@ internal sealed class MiniWidget : Form
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = false;
-        TopMost = true;
         DoubleBuffered = true;
         AutoScaleMode = AutoScaleMode.Dpi;
         Opacity = 0.96;

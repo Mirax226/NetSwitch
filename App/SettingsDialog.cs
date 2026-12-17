@@ -20,6 +20,7 @@ internal sealed class SettingsDialog : Form
     private readonly ToggleSwitch elevatedStartupSwitch = new();
     private readonly ToggleSwitch notifySwitch = new();
     private readonly ToggleSwitch flClashSwitch = new();
+    private readonly ToggleSwitch autoUpdateSwitch = new();
     private readonly ToggleSwitch speedEnabledSwitch = new();
     private readonly SegmentedBar themeBar = new("Follow System", "Dark", "Light");
     private readonly SegmentedBar langBar = new("English", "فارسی");
@@ -47,6 +48,7 @@ internal sealed class SettingsDialog : Form
     private readonly ToggleSwitch widgetEdgeSnapSwitch = new();
     private readonly ToggleSwitch widgetHideFullscreenSwitch = new();
     private readonly ToggleSwitch locationProfilesSwitch = new();
+    private readonly ToggleSwitch schedulesEnabledSwitch = new();
     private readonly ToggleSwitch switchHooksSwitch = new();
     private readonly ToggleSwitch multiWanDownloaderSwitch = new();
     private readonly ToggleSwitch downloadSuggestSwitch = new();
@@ -92,6 +94,12 @@ internal sealed class SettingsDialog : Form
     internal Settings? Value { get; private set; }
     internal bool StartWithWindows => startupSwitch.Checked;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Action? OnOpenConnectionNames { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Action? OnOpenSchedules { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Action? OnOpenUpdater { get; set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     internal int IntervalSecondsValue
     {
         get => (int)numInterval.Value;
@@ -131,6 +139,7 @@ internal sealed class SettingsDialog : Form
         elevatedStartupSwitch.Text = T("Seamless Administrator startup task (no UAC prompt on login)");
         notifySwitch.Text = T("Show desktop notification on automatic switch");
         flClashSwitch.Text = T("FlClash / Proxy TUN compatibility (manage InterfaceMetric)");
+        autoUpdateSwitch.Text = T("Automatically check for updates on startup");
         speedEnabledSwitch.Text = T("Enable periodic download speed tests");
         themeBar.SetLabels(T("Follow System"), T("Dark"), T("Light"));
         trayStyleBar.SetLabels(T("Brand + Dot"), T("Status Color"));
@@ -150,6 +159,7 @@ internal sealed class SettingsDialog : Form
         widgetEdgeSnapSwitch.Text = T("Mini Widget magnetic snap to screen edges");
         widgetHideFullscreenSwitch.Text = T("Auto-hide Mini Widget during fullscreen apps & games");
         locationProfilesSwitch.Text = T("Location Profiles (auto-apply preset by SSID or Gateway)");
+        schedulesEnabledSwitch.Text = T("Scheduled Internet Switching (time-based auto switch)");
         switchHooksSwitch.Text = T("Run custom command / script on network switch");
         multiWanDownloaderSwitch.Text = T("Enable Multi-WAN Download Manager (Plexo Engine — combine all networks)");
         downloadSuggestSwitch.Text = T("Suggest Multi-WAN download when copying file links");
@@ -261,7 +271,7 @@ internal sealed class SettingsDialog : Form
         // System & Appearance Card
         var sysCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 12), Margin = new(0) };
         sysCard.ApplyTheme(palette);
-        var sysLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 6, BackColor = palette.Surface };
+        var sysLayout = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 8, BackColor = palette.Surface };
         sysLayout.Controls.Add(new Label { Text = T("SYSTEM & APPEARANCE"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 10) });
 
         var themeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 0, 0, 10) };
@@ -286,13 +296,22 @@ internal sealed class SettingsDialog : Form
         trayRow.Controls.Add(trayStyleBar);
         sysLayout.Controls.Add(trayRow);
 
-        foreach (var toggle in new[] { startupSwitch, elevatedStartupSwitch, notifySwitch, flClashSwitch })
+        foreach (var toggle in new[] { startupSwitch, elevatedStartupSwitch, notifySwitch, flClashSwitch, autoUpdateSwitch })
         {
             toggle.ApplyTheme(palette);
             toggle.Dock = DockStyle.Top;
             toggle.Margin = new(0, 2, 0, 6);
             sysLayout.Controls.Add(toggle);
         }
+        var quickRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 4, 0, 6) };
+        var namesBtn = new RoundedButton { Text = T("Connection Names…"), Variant = ButtonVariant.Default, Margin = new(0, 0, 8, 4) };
+        var schedBtn = new RoundedButton { Text = T("Schedules…"), Variant = ButtonVariant.Default, Margin = new(0, 0, 8, 4) };
+        var updBtn = new RoundedButton { Text = T("Check for Updates…"), Variant = ButtonVariant.Default, Margin = new(0, 0, 0, 4) };
+        namesBtn.Click += (_, _) => OnOpenConnectionNames?.Invoke();
+        schedBtn.Click += (_, _) => OnOpenSchedules?.Invoke();
+        updBtn.Click += (_, _) => OnOpenUpdater?.Invoke();
+        foreach (var b in new[] { namesBtn, schedBtn, updBtn }) { b.ApplyTheme(palette); quickRow.Controls.Add(b); }
+        sysLayout.Controls.Add(quickRow);
         sysLayout.Controls.Add(new Label
         {
             Text = T("Tip: Keep FlClash / Proxy TUN compatibility enabled when using Mihomo, FlClash, or split-route TUN proxies."),
@@ -623,7 +642,7 @@ internal sealed class SettingsDialog : Form
         // Card 5: Automation, Widget & Watchlist
         var autoCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 12, 14, 10), Margin = new(0, 0, 0, 6) };
         autoCard.ApplyTheme(palette);
-        var autoTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 9, BackColor = palette.Surface };
+        var autoTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 10, BackColor = palette.Surface };
         autoTable.ColumnStyles.Add(new(SizeType.Percent, 100));
         autoTable.ColumnStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 148)));
         var h3 = new Label { Text = T("AUTOMATION, WIDGET & CUSTOM RULES"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 8) };
@@ -634,29 +653,30 @@ internal sealed class SettingsDialog : Form
         AddToggleRow(autoTable, 1, globalHotkeySwitch, hotkeyPicker);
         AddToggleRow(autoTable, 2, widgetEdgeSnapSwitch);
         AddToggleRow(autoTable, 3, widgetHideFullscreenSwitch);
-        AddToggleRow(autoTable, 4, locationProfilesSwitch);
+        AddToggleRow(autoTable, 4, schedulesEnabledSwitch);
+        AddToggleRow(autoTable, 5, locationProfilesSwitch);
 
         txtLocationProfiles.BackColor = palette.SurfaceAlt;
         txtLocationProfiles.ForeColor = palette.TextPrimary;
         var locRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2, BackColor = palette.Surface, Margin = new(0, 0, 0, 6) };
         locRow.Controls.Add(new Label { Text = T("Location Rules (format: Name=SSID_or_Gateway=Preset, separated by ; e.g. Office=192.168.1.1=Balanced; Travel=iPhone=LowData)"), UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
         locRow.Controls.Add(txtLocationProfiles);
-        autoTable.Controls.Add(locRow, 0, 5); autoTable.SetColumnSpan(locRow, 2);
+        autoTable.Controls.Add(locRow, 0, 6); autoTable.SetColumnSpan(locRow, 2);
 
-        AddToggleRow(autoTable, 6, switchHooksSwitch);
+        AddToggleRow(autoTable, 7, switchHooksSwitch);
         txtSwitchHook.BackColor = palette.SurfaceAlt;
         txtSwitchHook.ForeColor = palette.TextPrimary;
         var hookRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2, BackColor = palette.Surface, Margin = new(0, 0, 0, 6) };
         hookRow.Controls.Add(new Label { Text = T("On-Switch Command (tokens: %ADAPTER%, %PREVIOUS%, %REASON%, %METERED%)"), UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
         hookRow.Controls.Add(txtSwitchHook);
-        autoTable.Controls.Add(hookRow, 0, 7); autoTable.SetColumnSpan(hookRow, 2);
+        autoTable.Controls.Add(hookRow, 0, 8); autoTable.SetColumnSpan(hookRow, 2);
 
         txtWatchlist.BackColor = palette.SurfaceAlt;
         txtWatchlist.ForeColor = palette.TextPrimary;
         var watchRow = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1, RowCount = 2, BackColor = palette.Surface, Margin = new(0) };
         watchRow.Controls.Add(new Label { Text = T("Custom Ping Watchlist (format: Name=Host:Port separated by ; e.g. Cloudflare=1.1.1.1:443; Google=8.8.8.8:443)"), UseMnemonic = false, AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary });
         watchRow.Controls.Add(txtWatchlist);
-        autoTable.Controls.Add(watchRow, 0, 8); autoTable.SetColumnSpan(watchRow, 2);
+        autoTable.Controls.Add(watchRow, 0, 9); autoTable.SetColumnSpan(watchRow, 2);
 
         autoCard.Controls.Add(autoTable);
         stack.Controls.Add(autoCard);
@@ -814,6 +834,7 @@ internal sealed class SettingsDialog : Form
         notifySwitch.Checked = source.NotifyOnSwitch;
         elevatedStartupSwitch.Checked = source.ElevatedStartupTask;
         flClashSwitch.Checked = source.FlClashCompatibility;
+        autoUpdateSwitch.Checked = source.AutoCheckUpdatesEnabled;
         speedEnabledSwitch.Checked = source.SpeedEnabled;
         themeBar.SelectedIndex = source.Theme switch { "Dark" => 1, "Light" => 2, _ => 0 };
         langBar.SelectedIndex = string.Equals(source.Language, "فارسی", StringComparison.Ordinal) ? 1 : 0;
@@ -845,6 +866,7 @@ internal sealed class SettingsDialog : Form
         widgetEdgeSnapSwitch.Checked = source.MiniWidgetEdgeSnap;
         widgetHideFullscreenSwitch.Checked = source.MiniWidgetHideFullscreen;
         locationProfilesSwitch.Checked = source.LocationProfilesEnabled;
+        schedulesEnabledSwitch.Checked = source.SchedulesEnabled;
         switchHooksSwitch.Checked = source.SwitchHooksEnabled;
         multiWanDownloaderSwitch.Checked = source.MultiWanDownloaderEnabled;
         downloadSuggestSwitch.Checked = source.DownloadSuggestionEnabled;
@@ -986,6 +1008,7 @@ internal sealed class SettingsDialog : Form
         ElevatedStartupTask = elevatedStartupSwitch.Checked,
         NotifyOnSwitch = notifySwitch.Checked,
         FlClashCompatibility = flClashSwitch.Checked,
+        AutoCheckUpdatesEnabled = autoUpdateSwitch.Checked,
         SpeedEnabled = speedEnabledSwitch.Checked,
         GatewayCheckEnabled = gatewayCheckSwitch.Checked,
         CaptivePortalCheckEnabled = captivePortalSwitch.Checked,
@@ -1012,6 +1035,7 @@ internal sealed class SettingsDialog : Form
         MiniWidgetEdgeSnap = widgetEdgeSnapSwitch.Checked,
         MiniWidgetHideFullscreen = widgetHideFullscreenSwitch.Checked,
         LocationProfilesEnabled = locationProfilesSwitch.Checked,
+        SchedulesEnabled = schedulesEnabledSwitch.Checked,
         LocationProfiles = ParseLocationProfiles(txtLocationProfiles.Text),
         SwitchHooksEnabled = switchHooksSwitch.Checked,
         SwitchHookCommand = txtSwitchHook.Text.Trim(),

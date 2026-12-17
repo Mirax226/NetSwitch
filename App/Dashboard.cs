@@ -35,6 +35,7 @@ internal sealed class Dashboard : Form
     };
     private readonly StatusPill statePill = new();
     private readonly StatusPill overlayPill = new() { Visible = false };
+    private readonly StatusPill schedulePill = new() { Visible = false };
 
     private readonly AlertBanner alertBanner = new();
     private readonly TableLayoutPanel kpiStrip = new() { Dock = DockStyle.Fill, Margin = new(0, 0, 0, 10) };
@@ -52,6 +53,7 @@ internal sealed class Dashboard : Form
     private readonly RoundedButton restoreButton = new() { Text = "Restore", Variant = ButtonVariant.Default, Visible = false };
     private readonly RoundedButton diagnosticsButton = new() { Text = "Diagnostics", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton historyButton = new() { Text = "History", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton scheduleButton = new() { Text = "Schedule", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton settingsButton = new() { Text = "Settings", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton widgetButton = new() { Text = "Widget", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton downloadsButton = new() { Text = "Downloads", Variant = ButtonVariant.Ghost };
@@ -60,6 +62,7 @@ internal sealed class Dashboard : Form
     private readonly RoundedButton moveUpButton = new() { Text = "↑", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton moveDownButton = new() { Text = "↓", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton manualButton = new() { Text = "Use Manually" };
+    private readonly RoundedButton renameButton = new() { Text = "Rename", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton inspectButton = new() { Text = "Inspect", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton moreButton = new() { Text = "More ▾", Variant = ButtonVariant.Ghost };
 
@@ -84,6 +87,9 @@ internal sealed class Dashboard : Form
     private ToolStripMenuItem trayWidget = null!;
     private ToolStripMenuItem trayToggle = null!;
     private ToolStripMenuItem trayDownloads = null!;
+    private ToolStripMenuItem traySchedules = null!;
+    private ToolStripMenuItem trayNames = null!;
+    private ToolStripMenuItem trayUpdates = null!;
     private ToolStripMenuItem trayDiagnostics = null!;
     private ToolStripMenuItem trayRestore = null!;
     private ToolStripMenuItem trayExit = null!;
@@ -111,6 +117,10 @@ internal sealed class Dashboard : Form
     private bool lastActiveWasOnline;
     private string? lastOnlineActiveId;
     private DateTimeOffset lastDisconnectSoundAt = DateTimeOffset.MinValue;
+    private readonly Dictionary<string, DateOnly> scheduleTriggeredDates = new(StringComparer.Ordinal);
+    private ScheduleRule? activeScheduleRule;
+    private UpdateReleaseInfo? availableUpdate;
+    private bool startupUpdateChecked;
     private DateTimeOffset lastPersistAt = DateTimeOffset.UtcNow;
     private DateTimeOffset lastAuxCheckAt = DateTimeOffset.MinValue;
     private DateTimeOffset lastCycleCompletedAt = DateTimeOffset.UtcNow;
@@ -165,10 +175,13 @@ internal sealed class Dashboard : Form
         }
         else if (restore) status = "No saved routing changes to restore.";
         if (arm && Program.Elevated && !routing.RecoveryPending && !restore) armed = true;
+        if (soak is null) AppUpdater.CleanupLeftoverBackup(Application.ExecutablePath);
         UpdateControlsState();
         DrawSummary();
         clock.Tick += (_, _) => Tick();
         clock.Start();
+        if (soak is null && settings.AutoCheckUpdatesEnabled && !string.IsNullOrWhiteSpace(settings.UpdateSourceUrl))
+            _ = CheckUpdatesOnStartupAsync();
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -209,9 +222,11 @@ internal sealed class Dashboard : Form
         switch (keyData)
         {
             case Keys.F5: CheckNow(); return true;
+            case Keys.F2: Rename(); return true;
             case Keys.Control | Keys.D: ShowDiagnostics(Selected()?.Adapter.Id); return true;
             case Keys.Control | Keys.I: ShowInsights(); return true;
             case Keys.Control | Keys.J: ShowDownloads(); return true;
+            case Keys.Control | Keys.L: ShowSchedules(); return true;
             case Keys.Control | Keys.H: ShowHistory(); return true;
             case Keys.Control | Keys.Oemcomma: EditSettings(); return true;
             case Keys.Control | Keys.N: SwitchNextBest(); return true;
@@ -272,9 +287,12 @@ internal sealed class Dashboard : Form
         heading.Margin = new(0, 1, 6, 0);
         versionTag.Font = versionFont;
         versionTag.Margin = new(0, 11, 10, 0);
+        versionTag.Cursor = Cursors.Hand;
+        versionTag.Click += (_, _) => ShowUpdater();
         statePill.Margin = new(0, 5, 6, 0);
         overlayPill.Margin = new(0, 5, 6, 0);
-        brandFlow.Controls.AddRange([brandBadge, heading, versionTag, statePill, overlayPill]);
+        schedulePill.Margin = new(0, 5, 6, 0);
+        brandFlow.Controls.AddRange([brandBadge, heading, versionTag, statePill, overlayPill, schedulePill]);
 
         var topRightFlow = new FlowLayoutPanel
         {
@@ -284,7 +302,8 @@ internal sealed class Dashboard : Form
         armButton.Click += (_, _) => EnableSwitching();
         restoreButton.Click += (_, _) => Restore();
         settingsButton.Click += (_, _) => EditSettings();
-        foreach (var ctrl in new Control[] { armButton, restoreButton, settingsButton })
+        scheduleButton.Click += (_, _) => ShowSchedules();
+        foreach (var ctrl in new Control[] { armButton, restoreButton, settingsButton, scheduleButton })
         {
             ctrl.Margin = new(6, 2, 0, 0);
             topRightFlow.Controls.Add(ctrl);
@@ -399,14 +418,16 @@ internal sealed class Dashboard : Form
         moveUpButton.Click += (_, _) => MovePriority(-1);
         moveDownButton.Click += (_, _) => MovePriority(1);
         manualButton.Click += (_, _) => Manual();
+        renameButton.Click += (_, _) => Rename();
         inspectButton.Click += (_, _) => ShowDiagnostics(Selected()?.Adapter.Id);
         moreButton.Click += (_, _) => gridMenu.Show(moreButton, new Point(0, moreButton.Height + 4));
         tips.SetToolTip(moveUpButton, "Move selected connection higher in Priority order (Alt+Up)");
         tips.SetToolTip(moveDownButton, "Move selected connection lower in Priority order (Alt+Down)");
         tips.SetToolTip(manualButton, "Switch immediately to this connection (requires Switching enabled)");
+        tips.SetToolTip(renameButton, "Rename selected connection (F2)");
         tips.SetToolTip(inspectButton, "Inspect live probes and diagnostics for the selected connection");
         tips.SetToolTip(moreButton, "Speed test, public IP check, data cap, rename, exclude, and more");
-        foreach (var btn in new[] { moveUpButton, moveDownButton, manualButton, inspectButton, moreButton })
+        foreach (var btn in new[] { moveUpButton, moveDownButton, manualButton, renameButton, inspectButton, moreButton })
         {
             btn.Margin = new(0, 0, 6, 0);
             leftActions.Controls.Add(btn);
@@ -444,10 +465,16 @@ internal sealed class Dashboard : Form
         trayToggle = new ToolStripMenuItem("Pause", null, (_, _) => TogglePause());
         menu.Items.Add(trayToggle);
         trayDownloads = new ToolStripMenuItem("Download Manager", null, (_, _) => { Open(); ShowDownloads(); });
+        traySchedules = new ToolStripMenuItem("Schedules…", null, (_, _) => { Open(); ShowSchedules(); });
+        trayNames = new ToolStripMenuItem("Connection Names…", null, (_, _) => { Open(); ShowConnectionNames(); });
+        trayUpdates = new ToolStripMenuItem("Check for Updates…", null, (_, _) => { Open(); ShowUpdater(); });
         trayDiagnostics = new ToolStripMenuItem("Diagnostics", null, (_, _) => { Open(); ShowDiagnostics(Selected()?.Adapter.Id); });
         trayRestore = new ToolStripMenuItem("Restore Original Settings", null, (_, _) => Restore());
         trayExit = new ToolStripMenuItem("Exit", null, (_, _) => Exit());
         menu.Items.Add(trayDownloads);
+        menu.Items.Add(traySchedules);
+        menu.Items.Add(trayNames);
+        menu.Items.Add(trayUpdates);
         menu.Items.Add(trayDiagnostics);
         menu.Items.Add(trayRestore);
         menu.Items.Add(trayExit);
@@ -583,6 +610,48 @@ internal sealed class Dashboard : Form
                 if (!unhealthy) manualAlert = false;
             }
             if (!armed || (result.Overlay && !result.OverlayManaged) || DateTimeOffset.UtcNow < nextRetry || cancellation.IsCancellationRequested) return;
+
+            // Scheduled Internet Switching (time-based window & point triggers)
+            if (settings.SchedulesEnabled && settings.Schedules.Count > 0)
+            {
+                var sched = ScheduleEvaluator.Evaluate(settings.Schedules, DateTimeOffset.Now, scheduleTriggeredDates);
+                activeScheduleRule = sched.ActiveWindowRule;
+                if (sched.ActiveWindowRule is { } winRule)
+                {
+                    var schedTarget = result.Networks.FirstOrDefault(n => n.Adapter.Id == winRule.AdapterId);
+                    var targetHealthy = schedTarget is not null && schedTarget.Adapter.Eligible && !Excluded(schedTarget.Adapter.Id) &&
+                        schedTarget.Quality is { Https: true } && schedTarget.Quality.Status != Health.Offline;
+                    if (targetHealthy)
+                    {
+                        if (result.Active != winRule.AdapterId)
+                            switchedThisCycle = await SwitchTo(winRule.AdapterId, Strings.FL("Schedule: {0}", settings.Language, winRule.Name), notify: settings.NotifyOnSwitch);
+                        return; // Hold on scheduled connection while healthy during the window
+                    }
+                    if (!winRule.FallbackIfOffline) return;
+                }
+                else if (sched.TriggeredPointRule is { } ptRule)
+                {
+                    scheduleTriggeredDates[ptRule.Id] = DateOnly.FromDateTime(DateTime.Now);
+                    var ptTarget = result.Networks.FirstOrDefault(n => n.Adapter.Id == ptRule.AdapterId);
+                    var ptHealthy = ptTarget is not null && ptTarget.Adapter.Eligible && !Excluded(ptTarget.Adapter.Id) &&
+                        ptTarget.Quality is { Https: true } && ptTarget.Quality.Status != Health.Offline;
+                    if (ptHealthy && result.Active != ptRule.AdapterId)
+                    {
+                        switchedThisCycle = await SwitchTo(ptRule.AdapterId, Strings.FL("Schedule: {0}", settings.Language, ptRule.Name), notify: settings.NotifyOnSwitch);
+                        if (switchedThisCycle && settings.Mode == Mode.Manual)
+                        {
+                            settings.ManualAdapterId = ptRule.AdapterId;
+                            Save();
+                        }
+                        return;
+                    }
+                }
+            }
+            else
+            {
+                activeScheduleRule = null;
+            }
+
             var decision = policy.ChooseWithReason(settings, automatic, result.Active, DateTimeOffset.UtcNow, lastSwitch);
             if (decision.TargetId is not null)
                 switchedThisCycle = await SwitchTo(decision.TargetId, decision.Reason, notify: settings.NotifyOnSwitch);
@@ -883,6 +952,13 @@ internal sealed class Dashboard : Form
         }
         else overlayPill.Visible = false;
 
+        if (settings.SchedulesEnabled && activeScheduleRule is { } activeRule)
+        {
+            schedulePill.Visible = true;
+            schedulePill.SetState(Strings.FL("Schedule: {0}", lang, activeRule.Name), palette.AccentLight, palette.AccentSoft, pulse: false);
+        }
+        else schedulePill.Visible = false;
+
         // Data cap check across adapters
         (Readout Item, DataCapStatus Status)? capAlert = null;
         if (snapshot is not null)
@@ -948,6 +1024,8 @@ internal sealed class Dashboard : Form
             alertBanner.ShowAlert(ca.Status.State == DataCapState.Exceeded ? AlertSeverity.Danger : AlertSeverity.Warning,
                 Strings.FL("{0}: {1} / {2} MB used ({3}%).", lang, DisplayName(ca.Item.Adapter), $"{ca.Status.UsedMb:0.#}", $"{ca.Status.CapMb:0.#}", $"{ca.Status.PercentUsed:0}"),
                 Strings.T("Next Best", lang), SwitchNextBest);
+        else if (availableUpdate is { } upd && !settings.QuietMode)
+            alertBanner.ShowAlert(AlertSeverity.Info, Strings.FL("Update v{0} is available.", lang, upd.Version), Strings.T("Update Now", lang), ShowUpdater);
         else
             alertBanner.Clear();
 
@@ -1009,6 +1087,7 @@ internal sealed class Dashboard : Form
         moveUpButton.Enabled = hasSelection && grid.SelectedRows.Count > 0 && grid.SelectedRows[0].Index > 0;
         moveDownButton.Enabled = hasSelection && grid.SelectedRows.Count > 0 && grid.SelectedRows[0].Index < grid.RowCount - 1;
         manualButton.Enabled = hasSelection && armed && !paused && selected!.Adapter.Eligible && !Excluded(selected.Adapter.Id);
+        renameButton.Enabled = hasSelection;
         inspectButton.Enabled = hasSelection;
         moreButton.Enabled = hasSelection;
     }
@@ -1273,8 +1352,116 @@ internal sealed class Dashboard : Form
     private void Rename()
     {
         if (Selected() is not { } item) return;
-        var alias = PromptText(Strings.T("Rename Connection", settings.Language), DisplayName(item.Adapter));
+        var orig = item.Adapter.NetworkName ?? item.Adapter.Name;
+        var title = $"{Strings.T("Rename Connection", settings.Language)} — {orig}";
+        var alias = PromptText(title, DisplayName(item.Adapter));
         if (alias is not null) ChangeAdapter(options => options with { Alias = alias.Trim() });
+    }
+
+    private IReadOnlyList<KnownConnectionItem> BuildKnownConnections()
+    {
+        var list = new List<KnownConnectionItem>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (snapshot is not null)
+        {
+            foreach (var n in snapshot.Networks)
+            {
+                if (seen.Add(n.Adapter.Id))
+                    list.Add(new KnownConnectionItem(n.Adapter.Id, DisplayName(n.Adapter), n.Adapter.NetworkName ?? n.Adapter.Name, n.Adapter.Kind));
+            }
+        }
+        foreach (var (id, opt) in settings.Adapters)
+        {
+            if (seen.Add(id))
+            {
+                var label = string.IsNullOrWhiteSpace(opt.Alias) ? id : opt.Alias;
+                list.Add(new KnownConnectionItem(id, label, id, "Ethernet"));
+            }
+        }
+        return list;
+    }
+
+    private void ShowConnectionNames()
+    {
+        try
+        {
+            var conns = BuildKnownConnections();
+            var aliases = settings.Adapters.ToDictionary(p => p.Key, p => p.Value.Alias, StringComparer.Ordinal);
+            using var dlg = new ConnectionNamesDialog(conns, aliases, IsDark());
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            foreach (var (id, alias) in dlg.ResultAliases)
+            {
+                var existing = Options(id);
+                settings.Adapters[id] = existing with { Alias = alias };
+            }
+            Save();
+            lastTrayMenuSignature = "";
+            if (snapshot is not null) Render();
+            DrawSummary();
+        }
+        catch (Exception error) { status = error.Message; }
+    }
+
+    private void ShowSchedules()
+    {
+        try
+        {
+            using var dlg = new ScheduleDialog(settings.SchedulesEnabled, settings.Schedules, BuildKnownConnections(), IsDark());
+            if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            settings.SchedulesEnabled = dlg.ResultEnabled;
+            settings.Schedules = dlg.ResultRules;
+            Save();
+            activeScheduleRule = settings.SchedulesEnabled
+                ? ScheduleEvaluator.Evaluate(settings.Schedules, DateTimeOffset.Now, scheduleTriggeredDates).ActiveWindowRule
+                : null;
+            DrawSummary();
+        }
+        catch (Exception error) { status = error.Message; }
+    }
+
+    private void ShowUpdater()
+    {
+        try
+        {
+            using var dlg = new UpdateDialog(
+                settings.UpdateSourceUrl,
+                settings.AutoCheckUpdatesEnabled,
+                availableUpdate,
+                IsDark(),
+                (url, autoCheck) =>
+                {
+                    if (settings.UpdateSourceUrl != url || settings.AutoCheckUpdatesEnabled != autoCheck)
+                    {
+                        settings.UpdateSourceUrl = url;
+                        settings.AutoCheckUpdatesEnabled = autoCheck;
+                        Save();
+                    }
+                },
+                stagedExe => AppUpdater.LaunchSelfUpdateAndExit(stagedExe, armed, !Visible, Exit));
+            dlg.ShowDialog(this);
+        }
+        catch (Exception error) { status = error.Message; }
+    }
+
+    private async Task CheckUpdatesOnStartupAsync()
+    {
+        if (startupUpdateChecked) return;
+        startupUpdateChecked = true;
+        try
+        {
+            await Task.Delay(8000).ConfigureAwait(false);
+            if (exiting || IsDisposed) return;
+            var res = await AppUpdater.CheckForUpdateAsync(settings.UpdateSourceUrl, CancellationToken.None).ConfigureAwait(false);
+            if (res.UpdateAvailable && res.Release is not null && IsHandleCreated && !IsDisposed)
+            {
+                BeginInvoke(() =>
+                {
+                    availableUpdate = res.Release;
+                    DrawSummary();
+                });
+            }
+        }
+        catch { }
     }
 
     private void ChangeAdapter(Func<AdapterSettings, AdapterSettings> change)
@@ -1506,7 +1693,12 @@ internal sealed class Dashboard : Form
         try
         {
             var startup = Preferences.Startup;
-            using var dialog = new SettingsDialog(settings, startup, IsDark());
+            using var dialog = new SettingsDialog(settings, startup, IsDark())
+            {
+                OnOpenConnectionNames = ShowConnectionNames,
+                OnOpenSchedules = ShowSchedules,
+                OnOpenUpdater = ShowUpdater
+            };
             if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Value is not { } updated) return;
             if (busy) { status = "A route operation is in progress. Try saving again shortly."; return; }
             var prevElevated = settings.ElevatedStartupTask;
@@ -1692,6 +1884,7 @@ internal sealed class Dashboard : Form
         var lang = settings.Language;
         Strings.CurrentLanguage = lang;
         settingsButton.Text = Strings.T("Settings", lang);
+        scheduleButton.Text = Strings.T("Schedule", lang);
         restoreButton.Text = Strings.T("Restore", lang);
         armButton.Text = Strings.T("Enable Switching", lang);
         toggle.Text = Strings.T(paused ? "Resume" : "Pause", lang);
@@ -1701,6 +1894,7 @@ internal sealed class Dashboard : Form
         diagnosticsButton.Text = Strings.T("Diagnostics", lang);
         historyButton.Text = Strings.T("History", lang);
         manualButton.Text = Strings.T("Use Manually", lang);
+        renameButton.Text = Strings.T("Rename", lang);
         inspectButton.Text = Strings.T("Inspect", lang);
         moreButton.Text = Strings.T("More ▾", lang);
 
@@ -1722,10 +1916,16 @@ internal sealed class Dashboard : Form
             item.Text = Strings.T(ModeName(mode), lang);
         trayToggle.Text = Strings.T(paused ? "Resume" : "Pause", lang);
         trayDownloads.Text = Strings.T("Download Manager", lang);
+        traySchedules.Text = Strings.T("Schedules…", lang);
+        trayNames.Text = Strings.T("Connection Names…", lang);
+        trayUpdates.Text = Strings.T("Check for Updates…", lang);
         trayDiagnostics.Text = Strings.T("Diagnostics", lang);
         trayRestore.Text = Strings.T("Restore Original Settings", lang);
         trayExit.Text = Strings.T("Exit", lang);
 
+        tips.SetToolTip(versionTag, Strings.T("Click to check for updates or install a new version", lang));
+        tips.SetToolTip(scheduleButton, Strings.T("Schedule internet switching by time of day (Ctrl+L)", lang));
+        tips.SetToolTip(renameButton, Strings.T("Rename selected connection (F2)", lang));
         tips.SetToolTip(checkNowButton, Strings.T("Run an immediate probe cycle now (F5)", lang));
         tips.SetToolTip(toggle, Strings.T("Pause or resume background connection monitoring", lang));
         tips.SetToolTip(widgetButton, Strings.T("Toggle compact floating mini widget (Ctrl+M)", lang));
