@@ -1,0 +1,88 @@
+name: Release NetSwitch
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach assets to (e.g. v2.4.1). Leave blank to use v<Version>.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run Core Acceptance Tests
+        shell: pwsh
+        run: dotnet run --project Tests -c Release
+
+      - name: Publish Self-Contained win-x64 Release & Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [xml]$props = Get-Content Directory.Build.props -Raw
+          $ver = $props.Project.PropertyGroup.Version.Trim()
+          $inputTag = '${{ inputs.tag }}'.Trim()
+          $tag = if ($inputTag -ne '') { $inputTag } elseif ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "v$ver" }
+          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+          dotnet publish App -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false `
+            -o artifacts/release
+
+          $portable = "artifacts/NetSwitch-$ver-Portable"
+          New-Item -ItemType Directory -Force -Path $portable | Out-Null
+          foreach ($f in @('Restore-Network.cmd', 'Restore-Network.ps1', 'README.md', 'USER_GUIDE.md', 'CHANGELOG.md')) {
+            if (Test-Path $f) { Copy-Item $f $portable -Force }
+          }
+          Copy-Item artifacts/release/NetSwitch.exe $portable -Force
+
+          $zipPath = "artifacts/NetSwitch-$ver-win-x64.zip"
+          Compress-Archive -Path "$portable\*" -DestinationPath $zipPath -CompressionLevel Optimal -Force
+
+          $exeHash = (Get-FileHash "$portable\NetSwitch.exe" -Algorithm SHA256).Hash.ToUpperInvariant()
+          $zipHash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToUpperInvariant()
+          $sums = "$exeHash  NetSwitch-$ver-Portable/NetSwitch.exe`n$zipHash  NetSwitch-$ver-win-x64.zip`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'artifacts\SHA256SUMS.txt'), $sums, [System.Text.UTF8Encoding]::new($false))
+
+          Write-Host "Packaged $zipPath ($zipHash) for tag $tag"
+
+      - name: Attach Release Assets to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $ver = $env:VERSION
+          $zip = "artifacts/NetSwitch-$ver-win-x64.zip"
+          $sums = "artifacts/SHA256SUMS.txt"
+
+          $exists = $true
+          try {
+            gh release view $tag | Out-Null
+          } catch {
+            $exists = $false
+          }
+
+          if ($exists) {
+            gh release upload $tag $zip $sums --clobber
+          } else {
+            gh release create $tag $zip $sums --title "NetSwitch $tag" --generate-notes
+          }

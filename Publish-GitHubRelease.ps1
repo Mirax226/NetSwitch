@@ -83,7 +83,7 @@ $uploadBase = ($release.upload_url -replace '\{\?name,label\}$', '')
 
 Write-Host "`n[2/4] Uploading $fileName..." -ForegroundColor Cyan
 $zipUploadUrl = "$uploadBase`?name=$([Uri]::EscapeDataString($fileName))"
-$zipResp = & curl.exe -fsS --ssl-no-revoke -X POST `
+$zipResp = & curl.exe -fsS --http1.1 --ssl-no-revoke --retry 2 --max-time 300 -X POST `
     -H "Authorization: Bearer $token" `
     -H "Accept: application/vnd.github+json" `
     -H "Content-Type: application/zip" `
