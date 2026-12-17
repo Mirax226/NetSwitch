@@ -51,6 +51,7 @@ internal static class Preferences
             settings.SpeedIntervalSeconds is < 30 or > 3600 || settings.SpeedBytes is < 8192 or > 1048576 ||
             settings.Theme is not ("Follow System" or "Dark" or "Light") ||
             settings.Language is not ("English" or "فارسی") ||
+            settings.TrayIconStyle is not ("BrandBadge" or "StatusColor") ||
             settings.SwitchUndoSeconds is < 3 or > 60 ||
             !double.IsFinite(settings.SpikeAlertMbPerSec) || settings.SpikeAlertMbPerSec is < 0.5 or > 500 ||
             settings.Priority is null || settings.LocationProfiles is null || settings.CustomWatchlist is null ||

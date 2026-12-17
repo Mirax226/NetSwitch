@@ -16,7 +16,8 @@ internal sealed class Dashboard : Form
     private readonly System.Windows.Forms.Timer clock = new() { Interval = 250 };
     private readonly NotifyIcon tray = new() { Visible = true, Text = "NetSwitch" };
     private readonly ToolTip tips = new() { AutoPopDelay = 5000, InitialDelay = 400 };
-    private readonly Dictionary<string, Icon> indicators;
+    private Dictionary<string, Icon> indicators = [];
+    private string currentIndicatorKey = "Off";
     private readonly Icon? appIcon;
     private TrayFlyout? flyout;
     private MiniWidget? miniWidget;
@@ -127,14 +128,7 @@ internal sealed class Dashboard : Form
 
         appIcon = BrandIcons.LoadAppIcon();
         Icon = appIcon;
-        indicators = new Dictionary<string, Icon>
-        {
-            ["Off"] = BrandIcons.CreateTrayIcon(Color.FromArgb(148, 163, 184)),
-            ["Healthy"] = BrandIcons.CreateTrayIcon(Color.FromArgb(16, 185, 129)),
-            ["Degraded"] = BrandIcons.CreateTrayIcon(Color.FromArgb(245, 158, 11)),
-            ["Offline"] = BrandIcons.CreateTrayIcon(Color.FromArgb(244, 63, 94))
-        };
-        tray.Icon = indicators["Off"];
+        RebuildTrayIcons();
         Build();
         SetMode(settings.Mode, save: false);
         Theme();
@@ -921,6 +915,7 @@ internal sealed class Dashboard : Form
             quality?.Status is Health.Excellent or Health.Good ? "Healthy" :
             quality?.Status == Health.Offline || (snapshot?.Networks.Any(item => item.Quality?.Https == true) == false &&
                 snapshot.Networks.Any(item => item.Quality?.Status == Health.Offline)) ? "Offline" : "Degraded";
+        currentIndicatorKey = key;
         if (!ReferenceEquals(tray.Icon, indicators[key])) tray.Icon = indicators[key];
 
         var latPart = quality?.Latency is { } ms ? $" ({ms:0} ms)" : "";
@@ -1463,9 +1458,11 @@ internal sealed class Dashboard : Form
             if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Value is not { } updated) return;
             if (busy) { status = "A route operation is in progress. Try saving again shortly."; return; }
             var prevElevated = settings.ElevatedStartupTask;
+            var prevTrayStyle = settings.TrayIconStyle;
             JsonFile.Write(Preferences.Config, updated);
             settings = updated;
             SetMode(settings.Mode, save: false);
+            if (updated.TrayIconStyle != prevTrayStyle) RebuildTrayIcons();
             ApplyLocalization();
             SyncGlobalHotkey();
             miniWidget?.ConfigureBehavior(settings.MiniWidgetEdgeSnap, settings.MiniWidgetHideFullscreen);
@@ -1576,6 +1573,22 @@ internal sealed class Dashboard : Form
 
         DrawSummary();
         Invalidate(true);
+    }
+
+    private void RebuildTrayIcons()
+    {
+        var colorBg = string.Equals(settings.TrayIconStyle, "StatusColor", StringComparison.Ordinal);
+        var nextIcons = new Dictionary<string, Icon>
+        {
+            ["Off"] = BrandIcons.CreateTrayIcon(Color.FromArgb(119, 130, 148), colorBg),
+            ["Healthy"] = BrandIcons.CreateTrayIcon(Color.FromArgb(16, 185, 129), colorBg),
+            ["Degraded"] = BrandIcons.CreateTrayIcon(Color.FromArgb(245, 158, 11), colorBg),
+            ["Offline"] = BrandIcons.CreateTrayIcon(Color.FromArgb(244, 63, 94), colorBg)
+        };
+        var previous = indicators;
+        indicators = nextIcons;
+        tray.Icon = indicators.GetValueOrDefault(currentIndicatorKey) ?? indicators["Off"];
+        foreach (var old in previous.Values) old.Dispose();
     }
 
     private void ApplyLocalization()

@@ -178,7 +178,7 @@ internal static class BrandIcons
         catch { return null; }
     }
 
-    internal static Icon CreateTrayIcon(Color? statusDotColor)
+    internal static Icon CreateTrayIcon(Color statusColor, bool colorBackground = false)
     {
         using var bitmap = new Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         using var g = Graphics.FromImage(bitmap);
@@ -189,7 +189,13 @@ internal static class BrandIcons
 
         var rect = new Rectangle(1, 1, 29, 29);
         using var path = UiDraw.RoundedRect(rect, 8);
-        using var grad = new LinearGradientBrush(rect, ThemePalette.DarkTheme.Accent, ThemePalette.DarkTheme.Info, LinearGradientMode.ForwardDiagonal);
+        var gradStart = colorBackground
+            ? Color.FromArgb(255, Math.Min(255, statusColor.R + 28), Math.Min(255, statusColor.G + 28), Math.Min(255, statusColor.B + 28))
+            : ThemePalette.DarkTheme.Accent;
+        var gradEnd = colorBackground
+            ? Color.FromArgb(255, Math.Max(0, statusColor.R - 24), Math.Max(0, statusColor.G - 24), Math.Max(0, statusColor.B - 24))
+            : ThemePalette.DarkTheme.Info;
+        using var grad = new LinearGradientBrush(rect, gradStart, gradEnd, LinearGradientMode.ForwardDiagonal);
         g.FillPath(grad, path);
 
         var sheenRect = new Rectangle(rect.X + 1, rect.Y + 1, rect.Width - 2, rect.Height / 2);
@@ -201,10 +207,10 @@ internal static class BrandIcons
         g.DrawLines(pen, [new PointF(8f, 12.5f), new PointF(23f, 12.5f), new PointF(19f, 8.5f)]);
         g.DrawLines(pen, [new PointF(24f, 19.5f), new PointF(9f, 19.5f), new PointF(13f, 23.5f)]);
 
-        if (statusDotColor is { } dotColor)
+        if (!colorBackground)
         {
             using var ringBrush = new SolidBrush(Color.FromArgb(240, 12, 17, 28));
-            using var dotBrush = new SolidBrush(dotColor);
+            using var dotBrush = new SolidBrush(statusColor);
             g.FillEllipse(ringBrush, 19, 19, 13, 13);
             g.FillEllipse(dotBrush, 21, 21, 9, 9);
         }

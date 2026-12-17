@@ -13,7 +13,7 @@
 - **Full Automation, Hotkeys, Localization & Widget Polish (`App/SystemIntegration.cs`, `Core/Localization.cs`)**:
   - Seamless **Administrator Startup Task** (no UAC prompt on Windows login), configurable **Global Hotkey** (`Ctrl+Alt+N`), **Switch Hooks** (custom command/script on switch), toggleable **Location Profiles** (SSID/Gateway matching), **Subtle Sound Cues**, **Quiet / Focus Mode** in Tray Flyout, **Magnetic Edge Snap + Fullscreen Auto-Hide** for Mini Widget, and **English / فارسی** UI language support.
 - **Modern Settings Overhaul (`App/SettingsDialog.cs`, `FluentStepper`)**:
-  - Replaced legacy Win32 `NumericUpDown` boxes with custom rounded **`FluentStepper`** controls (`−  5 s  +` with range bar, mouse-wheel, and inline edit), fixed `&` mnemonic underscore rendering in section titles, and added a dedicated **Features & Automation** tab where every feature can be toggled ON/OFF (default ON) and customized.
+  - Replaced legacy Win32 `NumericUpDown` boxes with custom rounded **`FluentStepper`** controls (`−  5 s  +` with range bar, mouse-wheel, and inline edit), fixed `&` mnemonic underscore rendering in section titles, added selectable dual **Tray Icon Styles** (*Brand + Dot* vs *Status Color* dynamic background), and added a dedicated **Features & Automation** tab where every feature can be toggled ON/OFF (default ON) and customized.
 
 ## v1.5.0 — 2026-12-17
 

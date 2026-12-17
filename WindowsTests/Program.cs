@@ -606,6 +606,17 @@ internal static class Program
             SaveFormShot(toast, Path.Combine(captureDir, "toast-dark.png"));
         }
         toast.Hide();
+
+        // Dual tray icon styles (Brand + Dot vs Status Color background)
+        var createTray = Type("BrandIcons").GetMethod("CreateTrayIcon", Internal)!;
+        using var brandIcon = (Icon)createTray.Invoke(null, [Color.FromArgb(16, 185, 129), false])!;
+        using var statusIcon = (Icon)createTray.Invoke(null, [Color.FromArgb(16, 185, 129), true])!;
+        Require(brandIcon.Width == 32 && statusIcon.Width == 32, "Tray icons did not render at 32x32.");
+        if (!string.IsNullOrWhiteSpace(captureDir))
+        {
+            using var b1 = brandIcon.ToBitmap(); b1.Save(Path.Combine(captureDir, "tray-icon-brand.png"));
+            using var b2 = statusIcon.ToBitmap(); b2.Save(Path.Combine(captureDir, "tray-icon-status.png"));
+        }
     }
 
     private static Type Type(string name) => App.GetType($"NetSwitch.{name}", throwOnError: true)!;

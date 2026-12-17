@@ -92,6 +92,7 @@ public sealed record Settings
 
     [Browsable(false)] public string Theme { get; set; } = "Follow System";
     [Browsable(false)] public string Language { get; set; } = "English";
+    [Browsable(false)] public string TrayIconStyle { get; set; } = "BrandBadge";
     [Browsable(false)] public bool ElevatedStartupTask { get; set; } = false;
     [Browsable(false)] public bool GatewayCheckEnabled { get; set; } = true;
     [Browsable(false)] public bool CaptivePortalCheckEnabled { get; set; } = true;

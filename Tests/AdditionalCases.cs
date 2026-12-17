@@ -488,11 +488,11 @@ internal static class AdditionalCases
             var s = new Settings();
             Require(s.GatewayCheckEnabled && s.CaptivePortalCheckEnabled && s.ProxyHealthCheckEnabled &&
                     s.SwitchUndoToastEnabled && s.AppUsageTrackingEnabled && s.UptimeHistoryEnabled &&
-                    s.LocationProfilesEnabled && s.SoundAlertsEnabled);
-            var copy = s.DeepCopy();
+                    s.LocationProfilesEnabled && s.SoundAlertsEnabled && s.TrayIconStyle == "BrandBadge");
+            var copy = s.DeepCopy() with { TrayIconStyle = "StatusColor" };
             copy.CustomWatchlist.Add(new("Test", "9.9.9.9", 443));
             copy.LocationProfiles.Add(new("Office", "10.0.0.1", "Balanced"));
-            Require(copy.CustomWatchlist.Count == s.CustomWatchlist.Count + 1 && s.LocationProfiles.Count == 0);
+            Require(copy.CustomWatchlist.Count == s.CustomWatchlist.Count + 1 && s.LocationProfiles.Count == 0 && copy.TrayIconStyle == "StatusColor");
         });
     }
 

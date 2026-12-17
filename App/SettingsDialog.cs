@@ -15,6 +15,7 @@ internal sealed class SettingsDialog : Form
     private readonly ToggleSwitch speedEnabledSwitch = new() { Text = "Enable periodic download speed tests" };
     private readonly SegmentedBar themeBar = new("Follow System", "Dark", "Light");
     private readonly SegmentedBar langBar = new("English", "فارسی");
+    private readonly SegmentedBar trayStyleBar = new("Brand + Dot", "Status Color");
 
     // Feature & Automation toggles (all default ON)
     private readonly ToggleSwitch gatewayCheckSwitch = new() { Text = "Gateway vs ISP separation (ping local router)" };
@@ -218,6 +219,12 @@ internal sealed class SettingsDialog : Form
         langBar.ApplyTheme(palette);
         themeRow.Controls.Add(langBar);
         sysLayout.Controls.Add(themeRow);
+
+        var trayRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 0, 0, 10) };
+        trayRow.Controls.Add(new Label { Text = "Tray Icon:", AutoSize = true, Margin = new(0, 6, 10, 0), ForeColor = palette.TextPrimary, Font = sectionFont });
+        trayStyleBar.ApplyTheme(palette);
+        trayRow.Controls.Add(trayStyleBar);
+        sysLayout.Controls.Add(trayRow);
 
         foreach (var toggle in new[] { startupSwitch, elevatedStartupSwitch, notifySwitch, flClashSwitch })
         {
@@ -546,6 +553,7 @@ internal sealed class SettingsDialog : Form
         speedEnabledSwitch.Checked = source.SpeedEnabled;
         themeBar.SelectedIndex = source.Theme switch { "Dark" => 1, "Light" => 2, _ => 0 };
         langBar.SelectedIndex = string.Equals(source.Language, "فارسی", StringComparison.Ordinal) ? 1 : 0;
+        trayStyleBar.SelectedIndex = string.Equals(source.TrayIconStyle, "StatusColor", StringComparison.Ordinal) ? 1 : 0;
 
         gatewayCheckSwitch.Checked = source.GatewayCheckEnabled;
         captivePortalSwitch.Checked = source.CaptivePortalCheckEnabled;
@@ -693,6 +701,7 @@ internal sealed class SettingsDialog : Form
     {
         Theme = themeBar.SelectedIndex switch { 1 => "Dark", 2 => "Light", _ => "Follow System" },
         Language = langBar.SelectedIndex == 1 ? "فارسی" : "English",
+        TrayIconStyle = trayStyleBar.SelectedIndex == 1 ? "StatusColor" : "BrandBadge",
         ElevatedStartupTask = elevatedStartupSwitch.Checked,
         NotifyOnSwitch = notifySwitch.Checked,
         FlClashCompatibility = flClashSwitch.Checked,
