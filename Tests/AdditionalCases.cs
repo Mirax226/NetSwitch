@@ -662,6 +662,12 @@ internal static class AdditionalCases
             Require(def.AutoInstallUpdatesEnabled && def.UpdateSourceUrl == UpdateSourceParser.DefaultUpdateSourceUrl);
             var copy = def.DeepCopy();
             Require(copy.AutoInstallUpdatesEnabled == def.AutoInstallUpdatesEnabled);
+            var c1 = UpdateSourceParser.ResolveCandidateSources("");
+            Require(c1.Count == 2 && c1[0] == UpdateSourceParser.DefaultUpdateSourceUrl && c1[1] == UpdateSourceParser.DefaultGitHubRepo);
+            var c2 = UpdateSourceParser.ResolveCandidateSources("Mirax226/NetSwitch");
+            Require(c2.Count == 2 && c2[0] == "Mirax226/NetSwitch" && c2[1] == UpdateSourceParser.DefaultUpdateSourceUrl);
+            var c3 = UpdateSourceParser.ResolveCandidateSources("https://example.com/manifest.json");
+            Require(c3.Count == 1 && c3[0] == "https://example.com/manifest.json");
         });
     }
 

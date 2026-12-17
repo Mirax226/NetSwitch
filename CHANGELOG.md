@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.4.1 — 2026-12-17
+
+### Dual-Source Automatic Updates (GitHub Releases + Google Drive) & Public GitHub Repository
+- **Dual-Source Update Failover (`Core/Updater.cs`, `App/AppUpdater.cs`, `App/UpdateDialog.cs`)**:
+  - Added automatic failover between **Google Drive** and **GitHub Releases (`Mirax226/NetSwitch`)**: if one update host is unreachable, throttled, or behind, NetSwitch seamlessly checks the backup mirror automatically.
+  - Added one-click **Quick Mirror** selector buttons (`Google Drive` and `GitHub (Mirax226/NetSwitch)`) inside the Software Update dialog.
+- **GitHub Releases Publisher (`Publish-GitHubRelease.ps1`) & Updated Documentation (`README.md`)**:
+  - Published the complete NetSwitch source code and self-contained release binaries to [`Mirax226/NetSwitch`](https://github.com/Mirax226/NetSwitch) with SHA-256 verification (`SHA256SUMS.txt`).
+
 ## v2.4.0 — 2026-12-17
 
 ### Flagship UI & Icon System Overhaul + Microsoft Surface HiDPI & Touch Optimization

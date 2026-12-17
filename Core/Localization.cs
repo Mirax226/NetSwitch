@@ -483,6 +483,7 @@ public static class Strings
         ["Tools & More"] = "ابزارها و بیشتر",
         ["Tools ▾"] = "ابزارها ▾",
         ["Switch History"] = "تاریخچه سوییچ‌ها",
+        ["Quick Mirror:"] = "منبع سریع:",
         ["General"] = "عمومی",
         ["Ad-Blocking"] = "مسدودکننده تبلیغات",
         ["Gaming / Bypass"] = "گیمینگ / رفع تحریم",

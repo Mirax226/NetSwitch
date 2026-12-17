@@ -41,6 +41,8 @@ public static partial class UpdateSourceParser
     public const string DefaultUpdateSourceUrl =
         "https://drive.usercontent.google.com/download?id=1kzSK30Ty5ATLH7qwJUFugQstRp4PHqQ0&export=download&confirm=t";
 
+    public const string DefaultGitHubRepo = "Mirax226/NetSwitch";
+
     private static readonly Regex RepoShorthandRegex = MyRepoShorthandRegex();
     private static readonly Regex GitHubUrlRegex = MyGitHubUrlRegex();
     private static readonly Regex DriveFilePathRegex = MyDriveFilePathRegex();
@@ -52,6 +54,26 @@ public static partial class UpdateSourceParser
 
     public static string ResolveEffectiveSource(string? configured) =>
         string.IsNullOrWhiteSpace(configured) ? DefaultUpdateSourceUrl : configured.Trim();
+
+    public static IReadOnlyList<string> ResolveCandidateSources(string? configured)
+    {
+        var raw = (configured ?? "").Trim();
+        if (raw.Length == 0
+            || string.Equals(raw, DefaultUpdateSourceUrl, StringComparison.OrdinalIgnoreCase)
+            || (TryExtractGoogleDriveFileId(raw, out var id) && string.Equals(id, "1kzSK30Ty5ATLH7qwJUFugQstRp4PHqQ0", StringComparison.Ordinal)))
+        {
+            return [DefaultUpdateSourceUrl, DefaultGitHubRepo];
+        }
+
+        if (string.Equals(raw, DefaultGitHubRepo, StringComparison.OrdinalIgnoreCase)
+            || raw.StartsWith("https://github.com/Mirax226/NetSwitch", StringComparison.OrdinalIgnoreCase)
+            || raw.StartsWith("https://api.github.com/repos/Mirax226/NetSwitch", StringComparison.OrdinalIgnoreCase))
+        {
+            return [raw, DefaultUpdateSourceUrl];
+        }
+
+        return [raw];
+    }
 
     public static bool TryExtractGoogleDriveFileId(string? url, out string fileId)
     {

@@ -38,7 +38,31 @@ internal static class AppUpdater
     internal static async Task<UpdateCheckResult> CheckForUpdateAsync(string? sourceUrl, CancellationToken ct)
     {
         var current = CurrentVersion;
-        var effectiveSource = UpdateSourceParser.ResolveEffectiveSource(sourceUrl);
+        var candidates = UpdateSourceParser.ResolveCandidateSources(sourceUrl);
+        UpdateCheckResult? bestUpToDate = null;
+        Exception? lastError = null;
+
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                var res = await CheckSingleSourceAsync(candidate, current, ct).ConfigureAwait(false);
+                if (res.UpdateAvailable) return res;
+                bestUpToDate ??= res;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                lastError = ex;
+            }
+        }
+
+        if (bestUpToDate is not null) return bestUpToDate;
+        if (lastError is not null) throw lastError;
+        return new UpdateCheckResult(false, null, Strings.F("You are up to date (v{0}).", current));
+    }
+
+    private static async Task<UpdateCheckResult> CheckSingleSourceAsync(string effectiveSource, string current, CancellationToken ct)
+    {
         var (kind, resolved) = UpdateSourceParser.NormalizeEndpoint(effectiveSource);
         if (kind == "Empty")
             return new UpdateCheckResult(false, null, Strings.T("Enter a GitHub repo (owner/repo), manifest URL, or use 'Install from Local ZIP / EXE…' below."));
@@ -63,7 +87,7 @@ internal static class AppUpdater
             : UpdateSourceParser.ParseCustomManifestJson(json);
 
         if (info is null)
-            return new UpdateCheckResult(false, null, "Could not parse update metadata from source.");
+            throw new InvalidDataException("Could not parse update metadata from source.");
 
         if (!string.IsNullOrWhiteSpace(info.SumsUrl) && string.IsNullOrWhiteSpace(info.Sha256))
         {

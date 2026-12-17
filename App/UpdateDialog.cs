@@ -109,7 +109,7 @@ internal sealed class UpdateDialog : Form
         // Card 1: Online / Folder Update Source
         var onlineCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 10) };
         onlineCard.ApplyTheme(palette);
-        var onlineTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 5, BackColor = palette.Surface };
+        var onlineTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 6, BackColor = palette.Surface };
         onlineTable.ColumnStyles.Add(new(SizeType.Percent, 100));
         onlineTable.ColumnStyles.Add(new(SizeType.AutoSize));
 
@@ -128,16 +128,27 @@ internal sealed class UpdateDialog : Form
         onlineTable.Controls.Add(sourceBox, 0, 2);
         onlineTable.Controls.Add(checkButton, 1, 2);
 
+        var mirrorRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 0, 0, 6) };
+        mirrorRow.Controls.Add(new Label { Text = Strings.T("Quick Mirror:"), AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0, 8, 6, 0) });
+        var driveMirrorBtn = new RoundedButton { Text = "Google Drive", Variant = ButtonVariant.Ghost, Margin = new(0, 0, 6, 0) };
+        driveMirrorBtn.ApplyTheme(palette);
+        driveMirrorBtn.Click += (_, _) => { sourceBox.Text = UpdateSourceParser.DefaultUpdateSourceUrl; SavePrefs(); };
+        var ghMirrorBtn = new RoundedButton { Text = $"GitHub ({UpdateSourceParser.DefaultGitHubRepo})", Variant = ButtonVariant.Ghost, Margin = new(0) };
+        ghMirrorBtn.ApplyTheme(palette);
+        ghMirrorBtn.Click += (_, _) => { sourceBox.Text = UpdateSourceParser.DefaultGitHubRepo; SavePrefs(); };
+        mirrorRow.Controls.AddRange([driveMirrorBtn, ghMirrorBtn]);
+        onlineTable.Controls.Add(mirrorRow, 0, 3); onlineTable.SetColumnSpan(mirrorRow, 2);
+
         autoCheckSwitch.ApplyTheme(palette);
         autoCheckSwitch.Dock = DockStyle.Top;
         autoCheckSwitch.CheckedChanged += (_, _) => SavePrefs();
-        onlineTable.Controls.Add(autoCheckSwitch, 0, 3); onlineTable.SetColumnSpan(autoCheckSwitch, 2);
+        onlineTable.Controls.Add(autoCheckSwitch, 0, 4); onlineTable.SetColumnSpan(autoCheckSwitch, 2);
 
         autoInstallSwitch.ApplyTheme(palette);
         autoInstallSwitch.Dock = DockStyle.Top;
         autoInstallSwitch.Margin = new(0, 4, 0, 0);
         autoInstallSwitch.CheckedChanged += (_, _) => SavePrefs();
-        onlineTable.Controls.Add(autoInstallSwitch, 0, 4); onlineTable.SetColumnSpan(autoInstallSwitch, 2);
+        onlineTable.Controls.Add(autoInstallSwitch, 0, 5); onlineTable.SetColumnSpan(autoInstallSwitch, 2);
 
         onlineCard.Controls.Add(onlineTable);
         root.Controls.Add(onlineCard, 0, 1);
