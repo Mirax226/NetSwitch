@@ -33,7 +33,8 @@ internal static class Program
             ("Windows diagnostics and history dialogs initialize in dark and light themes", Dialogs),
             ("Portable settings export strips device mappings and import preserves local adapters", PortableConfig),
             ("Windows 11 TrayFlyout initializes and renders in dark and light themes", TrayFlyoutTest),
-            ("Floating MiniWidget initializes and renders live traffic in dark and light themes", MiniWidgetTest)
+            ("Floating MiniWidget initializes and renders live traffic in dark and light themes", MiniWidgetTest),
+            ("FluentStepper, InsightsDialog (5 tabs), and SwitchToast render in dark and light themes", V2UiComponentsTest)
         };
         var errors = 0;
         var blocked = 0;
@@ -391,7 +392,7 @@ internal static class Program
             var controls = Descendants(dialog).ToArray();
             var startupChecked = (bool)dialogType.GetProperty("StartWithWindows", Internal)!.GetValue(dialog)!;
             Require(startupChecked, "The startup setting did not reflect the supplied state.");
-            Require(controls.OfType<TabControl>().Single().TabPages.Count == 3, "Settings tabs are incomplete.");
+            Require(controls.OfType<TabControl>().Single().TabPages.Count == 4, "Settings tabs are incomplete.");
 
             if (!string.IsNullOrWhiteSpace(captureDir))
             {
@@ -473,7 +474,7 @@ internal static class Program
         Action<string> noopId = _ => { };
 
         using var flyout = (Form)Activator.CreateInstance(flyoutType, Internal, null,
-            [displayDelegate, isExcluded, noop, noopMode, noopId, noop, noop, noop, noop, noop], null)!;
+            [displayDelegate, isExcluded, noop, noopMode, noopId, noop, noop, noop, noop, noop, null, null], null)!;
         _ = flyout.Handle;
 
         var applyTheme = flyoutType.GetMethod("ApplyTheme", Internal)!;
@@ -484,7 +485,7 @@ internal static class Program
         foreach (var dark in new[] { true, false })
         {
             applyTheme.Invoke(flyout, [forMethod.Invoke(null, [dark])]);
-            updateState.Invoke(flyout, [snap, Mode.SmartAuto, true, false, false]);
+            updateState.Invoke(flyout, [snap, Mode.SmartAuto, true, false, false, false]);
             if (!string.IsNullOrWhiteSpace(captureDir))
             {
                 Directory.CreateDirectory(captureDir);
@@ -529,6 +530,82 @@ internal static class Program
                 widget.Hide();
             }
         }
+    }
+
+    private static void V2UiComponentsTest()
+    {
+        var stepperType = Type("FluentStepper");
+        using var stepper = (Control)Activator.CreateInstance(stepperType, Internal, null, [], null)!;
+        stepperType.GetProperty("Minimum", Internal)!.SetValue(stepper, 2m);
+        stepperType.GetProperty("Maximum", Internal)!.SetValue(stepper, 60m);
+        stepperType.GetProperty("Value", Internal)!.SetValue(stepper, 100m);
+        Require((decimal)stepperType.GetProperty("Value", Internal)!.GetValue(stepper)! == 60m, "FluentStepper did not clamp to Maximum.");
+
+        var captureDir = Environment.GetEnvironmentVariable("NETSWITCH_CAPTURE_DIR");
+        var themePaletteType = Type("ThemePalette");
+        var forMethod = themePaletteType.GetMethod("For", Internal)!;
+
+        // Capture Settings Monitoring tab (FluentSteppers + fixed section headings)
+        if (!string.IsNullOrWhiteSpace(captureDir))
+        {
+            Directory.CreateDirectory(captureDir);
+            using var settingsDlg = (Form)Activator.CreateInstance(Type("SettingsDialog"), Internal, null, [new Settings(), false, true], null)!;
+            var tabCtrl = Descendants(settingsDlg).OfType<TabControl>().First();
+            tabCtrl.SelectedIndex = 1; // Monitoring & Failover
+            settingsDlg.StartPosition = FormStartPosition.Manual;
+            settingsDlg.Location = new Point(-32000, -32000);
+            settingsDlg.Show();
+            SaveFormShot(settingsDlg, Path.Combine(captureDir, "settings-monitoring-dark.png"));
+            tabCtrl.SelectedIndex = 2; // Features & Automation
+            SaveFormShot(settingsDlg, Path.Combine(captureDir, "settings-features-dark.png"));
+            settingsDlg.Hide();
+        }
+
+        // InsightsDialog in Dark & Light
+        var adapterType = Type("Adapter");
+        var displayDelegateType = typeof(Func<,>).MakeGenericType(adapterType, typeof(string));
+        var displayMethod = typeof(Program).GetMethod(nameof(AdapterNetName), Internal)!.MakeGenericMethod(adapterType);
+        var displayDelegate = Delegate.CreateDelegate(displayDelegateType, displayMethod);
+        var usage = new UsageHistoryStore();
+        var apps = new AppUsageStore();
+        var uptime = new UptimeTracker();
+        var now = DateTimeOffset.UtcNow;
+        usage.Record("eth", "Office Fiber", 240_000_000, 45_000_000, now);
+        apps.Record("eth", "Office Fiber", "chrome", 145_000_000, 18_000_000, now);
+        apps.Record("eth", "Office Fiber", "FlClash", 62_000_000, 21_000_000, now);
+        apps.Record("eth", "Office Fiber", "Discord", 33_000_000, 6_000_000, now);
+        uptime.Record("eth", Health.Excellent, true, now);
+        var gwDict = Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(string), Type("GatewayCheckResult")))!;
+        var cpDict = Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(string), Type("CaptivePortalResult")))!;
+        var eventsList = Activator.CreateInstance(typeof(List<>).MakeGenericType(Type("SwitchEvent")))!;
+
+        foreach (var dark in new[] { true, false })
+        {
+            using var insights = (Form)Activator.CreateInstance(Type("InsightsDialog"), Internal, null,
+                [new Settings(), null, usage, apps, uptime, gwDict, cpDict, null, eventsList, displayDelegate, dark, null], null)!;
+            _ = insights.Handle;
+            if (dark && !string.IsNullOrWhiteSpace(captureDir))
+            {
+                insights.StartPosition = FormStartPosition.Manual;
+                insights.Location = new Point(-32000, -32000);
+                insights.Show();
+                SaveFormShot(insights, Path.Combine(captureDir, "insights-dark.png"));
+                insights.Hide();
+            }
+        }
+
+        // SwitchToast
+        Action noop = () => { };
+        using var toast = (Form)Activator.CreateInstance(Type("SwitchToast"), Internal, null, [noop], null)!;
+        _ = toast.Handle;
+        Type("SwitchToast").GetMethod("ApplyTheme", Internal)!.Invoke(toast, [forMethod.Invoke(null, [true])]);
+        Type("SwitchToast").GetMethod("ShowSwitch", Internal)!.Invoke(toast, ["Backup LTE", "Office Fiber offline", 10]);
+        if (!string.IsNullOrWhiteSpace(captureDir))
+        {
+            toast.Location = new Point(-32000, -32000);
+            SaveFormShot(toast, Path.Combine(captureDir, "toast-dark.png"));
+        }
+        toast.Hide();
     }
 
     private static Type Type(string name) => App.GetType($"NetSwitch.{name}", throwOnError: true)!;

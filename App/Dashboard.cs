@@ -52,6 +52,7 @@ internal sealed class Dashboard : Form
     private readonly RoundedButton historyButton = new() { Text = "History", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton settingsButton = new() { Text = "Settings", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton widgetButton = new() { Text = "Widget", Variant = ButtonVariant.Ghost };
+    private readonly RoundedButton insightsButton = new() { Text = "Insights", Variant = ButtonVariant.Ghost };
 
     private readonly RoundedButton moveUpButton = new() { Text = "↑", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton moveDownButton = new() { Text = "↓", Variant = ButtonVariant.Ghost };
@@ -78,6 +79,21 @@ internal sealed class Dashboard : Form
     private ToolStripMenuItem trayToggle = null!;
     private readonly Dictionary<Mode, ToolStripMenuItem> trayModes = [];
     private readonly List<SwitchEvent> events;
+    private readonly UsageHistoryStore usageStore;
+    private readonly AppUsageStore appUsageStore;
+    private readonly UptimeTracker uptimeTracker;
+    private readonly ProcessTrafficMonitor processTraffic = new();
+    private readonly SpikeDetector spikeDetector = new();
+    private readonly Dictionary<string, GatewayCheckResult> gatewayResults = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CaptivePortalResult> portalResults = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (long Rx, long Tx)> lastRecordedSession = new(StringComparer.Ordinal);
+    private ProxyHealthResult? proxyHealth;
+    private SwitchToast? switchToast;
+    private string? previousAdapterId;
+    private string? lastAppliedLocationProfile;
+    private DateTimeOffset lastPersistAt = DateTimeOffset.UtcNow;
+    private DateTimeOffset lastAuxCheckAt = DateTimeOffset.MinValue;
+    private DateTimeOffset lastCycleCompletedAt = DateTimeOffset.UtcNow;
     private readonly bool startInTray;
     private readonly Soak? soak;
     private Monitoring monitor;
@@ -105,6 +121,9 @@ internal sealed class Dashboard : Form
         catch (Exception error) { settings = new() { SpeedEnabled = false }; status = $"Settings could not be loaded. {error.Message}"; }
         try { events = soak is null ? JsonFile.Read<List<SwitchEvent>>(Preferences.History) ?? [] : []; }
         catch (Exception error) { events = []; status = $"History could not be loaded. {error.Message}"; }
+        usageStore = new(soak is null ? SafeRead<DailyUsageEntry[]>(Preferences.UsageHistory) : null);
+        appUsageStore = new(soak is null ? SafeRead<AppUsageEntry[]>(Preferences.AppUsage) : null);
+        uptimeTracker = new(soak is null ? SafeRead<UptimeAdapterRecord[]>(Preferences.UptimeHistory) : null);
 
         appIcon = BrandIcons.LoadAppIcon();
         Icon = appIcon;
@@ -140,6 +159,7 @@ internal sealed class Dashboard : Form
         ThemePalette.ApplyTitleBar(this, currentDark);
         if (Program.WakeMessage != 0)
             _ = ChangeWindowMessageFilterEx(Handle, Program.WakeMessage, 1 /* MSGFLT_ALLOW */, IntPtr.Zero);
+        SyncGlobalHotkey();
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -171,6 +191,7 @@ internal sealed class Dashboard : Form
         {
             case Keys.F5: CheckNow(); return true;
             case Keys.Control | Keys.D: ShowDiagnostics(Selected()?.Adapter.Id); return true;
+            case Keys.Control | Keys.I: ShowInsights(); return true;
             case Keys.Control | Keys.H: ShowHistory(); return true;
             case Keys.Control | Keys.Oemcomma: EditSettings(); return true;
             case Keys.Control | Keys.N: SwitchNextBest(); return true;
@@ -265,6 +286,7 @@ internal sealed class Dashboard : Form
         };
         historyButton.Click += (_, _) => ShowHistory();
         diagnosticsButton.Click += (_, _) => ShowDiagnostics(Selected()?.Adapter.Id);
+        insightsButton.Click += (_, _) => ShowInsights();
         widgetButton.Click += (_, _) => ToggleMiniWidget();
         toggle.Click += (_, _) => TogglePause();
         checkNowButton.Click += (_, _) => CheckNow();
@@ -272,13 +294,14 @@ internal sealed class Dashboard : Form
         tips.SetToolTip(checkNowButton, "Run an immediate probe cycle now (F5)");
         tips.SetToolTip(toggle, "Pause or resume background connection monitoring");
         tips.SetToolTip(widgetButton, "Toggle compact floating mini widget (Ctrl+M)");
+        tips.SetToolTip(insightsButton, "App usage reports, 24h uptime, DNS benchmark, bufferbloat & quality optimizer (Ctrl+I)");
         tips.SetToolTip(diagnosticsButton, "Inspect live HTTPS probes, routes, and recommendations (Ctrl+D)");
         tips.SetToolTip(historyButton, "View switch history and reasons (Ctrl+H)");
         tips.SetToolTip(settingsButton, "Configure presets, thresholds, and appearance (Ctrl+,)");
         tips.SetToolTip(armButton, "Approve Administrator access to let NetSwitch manage Windows routing metrics");
         tips.SetToolTip(restoreButton, "Restore original Windows route & interface metrics and disable switching");
 
-        foreach (var ctrl in new Control[] { historyButton, diagnosticsButton, widgetButton, toggle, checkNowButton })
+        foreach (var ctrl in new Control[] { historyButton, diagnosticsButton, insightsButton, widgetButton, toggle, checkNowButton })
         {
             ctrl.Margin = new(4, 1, 0, 0);
             subRightFlow.Controls.Add(ctrl);
@@ -436,9 +459,11 @@ internal sealed class Dashboard : Form
                 TogglePause,
                 () => { Open(); ShowDiagnostics(Selected()?.Adapter.Id); },
                 () => { Open(); EditSettings(); },
-                Exit);
+                Exit,
+                () => { Open(); ShowInsights(); },
+                ToggleQuietMode);
             flyout.ApplyTheme(palette);
-            flyout.UpdateState(snapshot, settings.Mode, armed, paused, routing.RecoveryPending);
+            flyout.UpdateState(snapshot, settings.Mode, armed, paused, routing.RecoveryPending, settings.QuietMode);
         }
         return flyout;
     }
@@ -517,6 +542,7 @@ internal sealed class Dashboard : Form
             if (cancellation.IsCancellationRequested || exiting) return;
             snapshot = result;
             soak?.Cycle(result.Networks.Length);
+            RecordAnalyticsAndAuxChecks(result, options, readPaused, cancellation.Token);
             if (readPaused == paused) Render();
             if (paused || readPaused || busy) return;
 
@@ -559,6 +585,8 @@ internal sealed class Dashboard : Form
         if (busy || !armed || snapshot is null) return false;
         var target = snapshot.Networks.FirstOrDefault(item => item.Adapter.Id == id && item.Adapter.Eligible);
         if (target is null || Excluded(id)) return false;
+        var prevId = snapshot.Active;
+        var prevName = snapshot.Networks.FirstOrDefault(item => item.Adapter.Id == prevId) is { } prevItem ? DisplayName(prevItem.Adapter) : "None";
         var families = new HashSet<int>();
         if (target.Quality?.IPv4 == true) families.Add(2);
         if (target.Quality?.IPv6 == true) families.Add(23);
@@ -583,11 +611,24 @@ internal sealed class Dashboard : Form
                     Probes.VerifyDefault(target.Adapter, destinations, timeout, overlayManaged, windows).GetAwaiter().GetResult());
             });
             lastSwitch = DateTimeOffset.UtcNow;
+            previousAdapterId = prevId != id ? prevId : previousAdapterId;
             var outcome = string.IsNullOrWhiteSpace(reason) ? "Switched" : $"Switched — {reason}";
             status = $"Switched to {name} ({reason}).";
             Log(name, outcome);
-            if (notify && soak is null)
+            if (notify && soak is null && !settings.QuietMode)
                 tray.ShowBalloonTip(3500, "NetSwitch", $"Switched to {name} ({reason})", ToolTipIcon.Info);
+            if (soak is null && !settings.QuietMode && settings.SoundAlertsEnabled)
+                SoundCue.PlaySwitch();
+            if (soak is null && settings.SwitchHooksEnabled && !string.IsNullOrWhiteSpace(settings.SwitchHookCommand))
+                SwitchHookRunner.RunAsync(settings.SwitchHookCommand, name, prevName, reason, Options(id).DataCapMb is > 0);
+            if (soak is null && !settings.QuietMode && settings.SwitchUndoToastEnabled &&
+                !string.IsNullOrWhiteSpace(previousAdapterId) && !reason.Contains("Undo", StringComparison.OrdinalIgnoreCase))
+            {
+                var undoTarget = previousAdapterId;
+                switchToast ??= new SwitchToast(() => _ = UndoLastSwitch(undoTarget));
+                switchToast.ApplyTheme(palette);
+                switchToast.ShowSwitch(name, reason, settings.SwitchUndoSeconds);
+            }
             if (snapshot is not null) snapshot = snapshot with { Active = id };
             Render();
             return true;
@@ -838,12 +879,23 @@ internal sealed class Dashboard : Form
             }
         }
 
+        var portalMatch = snapshot?.Networks.FirstOrDefault(n => portalResults.TryGetValue(n.Adapter.Id, out var cp) && cp.Detected);
+        var proxyDownWhilePhysicalOk = settings.ProxyHealthCheckEnabled && snapshot?.Overlay == true &&
+            proxyHealth is { Reachable: false } && active?.Quality?.Https == true;
+
         // Contextual Alert Banner
         var managedTested = snapshot?.Networks.Where(n => n.Adapter.Eligible && !Excluded(n.Adapter.Id) && n.Quality is not null).ToArray() ?? [];
         if (routing.RecoveryPending && !armed)
             alertBanner.ShowAlert(AlertSeverity.Danger, "Saved Windows routing metrics are pending recovery from a previous session.", "Restore Now", Restore);
         else if (!paused && managedTested.Length > 0 && managedTested.All(n => n.Quality!.Status == Health.Offline))
             alertBanner.ShowAlert(AlertSeverity.Danger, "All eligible physical connections are currently offline.", "Diagnostics", () => ShowDiagnostics(Selected()?.Adapter.Id));
+        else if (portalMatch is not null && portalResults.TryGetValue(portalMatch.Adapter.Id, out var portalInfo))
+            alertBanner.ShowAlert(AlertSeverity.Warning, $"Captive portal sign-in required on {DisplayName(portalMatch.Adapter)}.", "Open Login", () =>
+            {
+                try { Process.Start(new ProcessStartInfo(portalInfo.LoginUrl ?? "http://www.msftconnecttest.com/redirect") { UseShellExecute = true })?.Dispose(); } catch { }
+            });
+        else if (proxyDownWhilePhysicalOk)
+            alertBanner.ShowAlert(AlertSeverity.Warning, $"Physical internet ({name}) is healthy, but System / Proxy egress is unreachable ({proxyHealth!.Detail}).", "Insights", ShowInsights);
         else if (snapshot is { Overlay: true, OverlayManaged: false })
             alertBanner.ShowAlert(AlertSeverity.Warning, "An unmanaged VPN or overlay route has precedence. Switching is paused until resolved.", "Diagnostics", () => ShowDiagnostics(Selected()?.Adapter.Id));
         else if (capAlert is { } ca)
@@ -876,7 +928,7 @@ internal sealed class Dashboard : Form
         var safeTip = rawTip.Length > 63 ? rawTip[..62] + "…" : rawTip;
         if (tray.Text != safeTip) tray.Text = safeTip;
         if (flyout is { IsDisposed: false, Visible: true })
-            flyout.UpdateState(snapshot, settings.Mode, armed, paused, routing.RecoveryPending);
+            flyout.UpdateState(snapshot, settings.Mode, armed, paused, routing.RecoveryPending, settings.QuietMode);
         if (miniWidget is { IsDisposed: false, Visible: true })
             miniWidget.UpdateDisplay(name, quality?.Status, paused, quality?.Latency, active?.Traffic);
         trayNextBest.Enabled = armed && !paused && !busy && snapshot is not null;
@@ -1157,16 +1209,17 @@ internal sealed class Dashboard : Form
             {
                 miniWidget = new MiniWidget(Open, SwitchNextBest, () => SetMiniWidgetVisible(false));
                 miniWidget.ApplyTheme(palette);
+                miniWidget.ConfigureBehavior(settings.MiniWidgetEdgeSnap, settings.MiniWidgetHideFullscreen);
                 miniWidget.PlaceAt(savedWidgetX, savedWidgetY);
             }
-            miniWidget.Show();
+            miniWidget.SetUserVisible(true);
             DrawSummary();
         }
         else if (miniWidget is { IsDisposed: false })
         {
             savedWidgetX = miniWidget.Left;
             savedWidgetY = miniWidget.Top;
-            miniWidget.Hide();
+            miniWidget.SetUserVisible(false);
         }
     }
 
@@ -1409,13 +1462,24 @@ internal sealed class Dashboard : Form
             using var dialog = new SettingsDialog(settings, startup, IsDark());
             if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Value is not { } updated) return;
             if (busy) { status = "A route operation is in progress. Try saving again shortly."; return; }
+            var prevElevated = settings.ElevatedStartupTask;
             JsonFile.Write(Preferences.Config, updated);
             settings = updated;
             SetMode(settings.Mode, save: false);
+            ApplyLocalization();
+            SyncGlobalHotkey();
+            miniWidget?.ConfigureBehavior(settings.MiniWidgetEdgeSnap, settings.MiniWidgetHideFullscreen);
             Theme();
             await ResetMonitoring();
             status = "Settings saved.";
             if (dialog.StartWithWindows != startup) Preferences.Startup = dialog.StartWithWindows;
+            if (updated.ElevatedStartupTask != prevElevated)
+            {
+                var (_, taskMsg) = updated.ElevatedStartupTask
+                    ? StartupTaskManager.InstallElevatedTask(Application.ExecutablePath)
+                    : StartupTaskManager.RemoveElevatedTask();
+                status = taskMsg;
+            }
         }
         catch (Exception error) { MessageBox.Show(this, error.Message, "Settings", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
@@ -1507,9 +1571,209 @@ internal sealed class Dashboard : Form
         ThemePalette.StyleMenu(gridMenu, palette);
         if (flyout is { IsDisposed: false }) flyout.ApplyTheme(palette);
         if (miniWidget is { IsDisposed: false }) miniWidget.ApplyTheme(palette);
+        if (switchToast is { IsDisposed: false }) switchToast.ApplyTheme(palette);
+        ApplyLocalization();
 
         DrawSummary();
         Invalidate(true);
+    }
+
+    private void ApplyLocalization()
+    {
+        var lang = settings.Language;
+        settingsButton.Text = Strings.T("Settings", lang);
+        restoreButton.Text = Strings.T("Restore", lang);
+        armButton.Text = Strings.T("Enable Switching", lang);
+        toggle.Text = Strings.T(paused ? "Resume" : "Pause", lang);
+        widgetButton.Text = Strings.T("Widget", lang);
+        insightsButton.Text = Strings.T("Insights", lang);
+        diagnosticsButton.Text = Strings.T("Diagnostics", lang);
+        historyButton.Text = Strings.T("History", lang);
+        manualButton.Text = Strings.T("Use Manually", lang);
+        inspectButton.Text = Strings.T("Inspect", lang);
+        moreButton.Text = Strings.T("More ▾", lang);
+    }
+
+    private void SyncGlobalHotkey()
+    {
+        if (soak is not null || !IsHandleCreated) return;
+        if (settings.GlobalHotkeyEnabled)
+            GlobalHotkeyHelper.TryRegister(Handle, settings.GlobalHotkey);
+        else
+            GlobalHotkeyHelper.Unregister(Handle);
+    }
+
+    private void ToggleQuietMode()
+    {
+        settings.QuietMode = !settings.QuietMode;
+        Save();
+        status = settings.QuietMode ? "Quiet Mode enabled — notifications & sounds silenced." : "Quiet Mode disabled.";
+        DrawSummary();
+    }
+
+    private void ShowInsights()
+    {
+        try
+        {
+            using var dialog = new InsightsDialog(
+                settings.DeepCopy(),
+                snapshot,
+                usageStore,
+                appUsageStore,
+                uptimeTracker,
+                gatewayResults,
+                portalResults,
+                proxyHealth,
+                events,
+                DisplayName,
+                IsDark(),
+                soak is null ? ResetUsageStores : null);
+            dialog.ShowDialog(this);
+        }
+        catch (Exception error) { status = $"Insights error: {error.Message}"; }
+    }
+
+    private void ResetUsageStores()
+    {
+        usageStore.Clear();
+        appUsageStore.Clear();
+        PersistAnalytics(force: true);
+    }
+
+    private async Task UndoLastSwitch(string targetId)
+    {
+        if (busy || !armed || paused) return;
+        manualSwitch = SwitchTo(targetId, "Undo switch", notify: false);
+        if (await manualSwitch)
+            next = DateTimeOffset.UtcNow.AddSeconds(Math.Max(settings.IntervalSeconds, 12));
+    }
+
+    private void RecordAnalyticsAndAuxChecks(MonitorSnapshot result, Settings options, bool readPaused, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var dt = Math.Max(1.0, (now - lastCycleCompletedAt).TotalSeconds);
+        lastCycleCompletedAt = now;
+
+        foreach (var item in result.Networks)
+        {
+            var id = item.Adapter.Id;
+            if (options.UptimeHistoryEnabled && !readPaused)
+                uptimeTracker.Record(id, item.Quality?.Status, item.Adapter.Up, now);
+
+            if (item.Traffic is { } tr)
+            {
+                long dRx = 0, dTx = 0;
+                if (lastRecordedSession.TryGetValue(id, out var prev))
+                {
+                    dRx = tr.SessionRxBytes >= prev.Rx ? tr.SessionRxBytes - prev.Rx : tr.SessionRxBytes;
+                    dTx = tr.SessionTxBytes >= prev.Tx ? tr.SessionTxBytes - prev.Tx : tr.SessionTxBytes;
+                }
+                lastRecordedSession[id] = (tr.SessionRxBytes, tr.SessionTxBytes);
+
+                if (options.PersistentTrafficEnabled && (dRx > 0 || dTx > 0))
+                    usageStore.Record(id, DisplayName(item.Adapter), dRx, dTx, now);
+
+                if (id == result.Active && options.AppUsageTrackingEnabled && (dRx > 0 || dTx > 0))
+                {
+                    var perApp = processTraffic.AttributeTraffic(dRx, dTx);
+                    foreach (var (appName, (aRx, aTx)) in perApp)
+                        appUsageStore.Record(id, DisplayName(item.Adapter), appName, aRx, aTx, now);
+
+                    if (soak is null && !options.QuietMode && options.BackgroundSpikeAlertEnabled)
+                    {
+                        var spike = spikeDetector.Evaluate(DisplayName(item.Adapter), perApp, dt, options.SpikeAlertMbPerSec, now);
+                        if (spike is not null)
+                        {
+                            tray.ShowBalloonTip(4000, "NetSwitch Traffic Spike",
+                                $"{spike.AppName} is using {spike.MbPerSec:0.#} MB/s on {spike.AdapterName}.", ToolTipIcon.Warning);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Location Profile auto-matching (when enabled)
+        if (soak is null && options.LocationProfilesEnabled && options.LocationProfiles.Count > 0)
+        {
+            var activeItem = result.Networks.FirstOrDefault(n => n.Adapter.Id == result.Active);
+            var gw = activeItem?.Adapter.Routes.FirstOrDefault(r => r.Key.Family == 2)?.Key.Gateway;
+            var matched = LocationProfileMatcher.Match(options.LocationProfiles, activeItem?.Adapter.NetworkName, gw);
+            if (matched is not null && !string.Equals(matched.Name, lastAppliedLocationProfile, StringComparison.OrdinalIgnoreCase))
+            {
+                lastAppliedLocationProfile = matched.Name;
+                settings = matched.PresetName.ToLowerInvariant() switch
+                {
+                    "fastfailover" => SettingsPresets.FastFailover(settings),
+                    "ultrastable" => SettingsPresets.UltraStable(settings),
+                    "lowdata" => SettingsPresets.LowData(settings),
+                    _ => SettingsPresets.Balanced(settings)
+                };
+                Save();
+                status = $"Location Profile '{matched.Name}' applied ({matched.PresetName}).";
+            }
+        }
+
+        // Lightweight background auxiliary checks every 15s (non-blocking)
+        if (soak is null && !readPaused && (now - lastAuxCheckAt).TotalSeconds >= 15)
+        {
+            lastAuxCheckAt = now;
+            _ = RunAuxiliaryChecksAsync(result, options, ct);
+        }
+
+        PersistAnalytics(force: false);
+    }
+
+    private async Task RunAuxiliaryChecksAsync(MonitorSnapshot result, Settings options, CancellationToken ct)
+    {
+        try
+        {
+            if (options.GatewayCheckEnabled)
+            {
+                foreach (var n in result.Networks.Where(n => n.Adapter.Up))
+                {
+                    var gw = await NetworkTools.PingGatewayAsync(n.Adapter, 900, ct).ConfigureAwait(false);
+                    gatewayResults[n.Adapter.Id] = gw;
+                }
+            }
+            if (options.CaptivePortalCheckEnabled)
+            {
+                foreach (var n in result.Networks.Where(n => n.Adapter.Eligible))
+                {
+                    if (n.Quality is { Https: false })
+                        portalResults[n.Adapter.Id] = await NetworkTools.CheckCaptivePortalAsync(n.Adapter, 2000, ct).ConfigureAwait(false);
+                    else
+                        portalResults[n.Adapter.Id] = new CaptivePortalResult(false, null);
+                }
+            }
+            if (options.ProxyHealthCheckEnabled && result.Overlay)
+                proxyHealth = await NetworkTools.CheckProxyHealthAsync(options, true, ct).ConfigureAwait(false);
+            else if (!result.Overlay)
+                proxyHealth = null;
+        }
+        catch { }
+    }
+
+    private void PersistAnalytics(bool force)
+    {
+        if (soak is not null) return;
+        var now = DateTimeOffset.UtcNow;
+        if (!force && (now - lastPersistAt).TotalSeconds < 60) return;
+        lastPersistAt = now;
+        try
+        {
+            usageStore.Prune(now);
+            appUsageStore.Prune(now);
+            JsonFile.Write(Preferences.UsageHistory, usageStore.Export());
+            JsonFile.Write(Preferences.AppUsage, appUsageStore.Export());
+            JsonFile.Write(Preferences.UptimeHistory, uptimeTracker.Export());
+        }
+        catch { }
+    }
+
+    private static T? SafeRead<T>(string path) where T : class
+    {
+        try { return JsonFile.Read<T>(path); }
+        catch { return null; }
     }
 
     private bool IsDark() => settings.Theme == "Dark" || settings.Theme == "Follow System" && Preferences.DarkSystem;
@@ -1520,6 +1784,11 @@ internal sealed class Dashboard : Form
         {
             flyout?.HideImmediate();
             Open();
+            return;
+        }
+        if (message.Msg == GlobalHotkeyHelper.WmHotkey && message.WParam.ToInt32() == GlobalHotkeyHelper.HotkeyId)
+        {
+            SwitchNextBest();
             return;
         }
         base.WndProc(ref message);
@@ -1588,12 +1857,15 @@ internal sealed class Dashboard : Form
             }
             catch { }
         }
+        PersistAnalytics(force: true);
+        GlobalHotkeyHelper.Unregister(Handle);
         UiAnimator.CancelAll();
         clock.Dispose();
         monitor.Dispose();
         tips.Dispose();
         flyout?.Dispose();
         miniWidget?.Dispose();
+        switchToast?.Dispose();
         tray.Visible = false;
         tray.ContextMenuStrip?.Dispose();
         tray.Dispose();

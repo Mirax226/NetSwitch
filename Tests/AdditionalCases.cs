@@ -386,6 +386,114 @@ internal static class AdditionalCases
             Require(policy.ChooseNextBest(states, "a") == "c");
             Require(policy.ChooseNextBest([states[0], states[3]], "a") is null);
         });
+        yield return ("UsageHistoryStore tracks daily, 7d, 30d, and all-time per-adapter usage", () =>
+        {
+            var store = new UsageHistoryStore();
+            var now = new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
+            store.Record("a", "Fiber", 1000, 500, now);
+            store.Record("a", "Fiber", 2000, 1000, now.AddDays(-5));
+            store.Record("a", "Fiber", 4000, 1000, now.AddDays(-20));
+            store.Record("a", "Fiber", 8000, 2000, now.AddDays(-45));
+            Require(store.TotalBytes("a", UsageRange.Today, now) == 1500);
+            Require(store.TotalBytes("a", UsageRange.Days7, now) == 4500);
+            Require(store.TotalBytes("a", UsageRange.Days30, now) == 9500);
+            Require(store.TotalBytes("a", UsageRange.AllTime, now) == 19500);
+        });
+        yield return ("AppUsageStore filters by time range and specific network or all networks", () =>
+        {
+            var store = new AppUsageStore();
+            var now = new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
+            store.Record("eth", "Fiber", "chrome", 8000, 2000, now);
+            store.Record("wifi", "Wi-Fi", "chrome", 4000, 1000, now.AddDays(-3));
+            store.Record("wifi", "Wi-Fi", "steam", 15000, 5000, now);
+            var allToday = store.Query(UsageRange.Today, null, now);
+            Require(allToday.Length == 2 && allToday[0].AppName == "steam" && allToday[0].TotalBytes == 20000);
+            var ethOnly = store.Query(UsageRange.Days7, "eth", now);
+            Require(ethOnly.Length == 1 && ethOnly[0].AppName == "chrome" && ethOnly[0].TotalBytes == 10000 && Math.Abs(ethOnly[0].SharePercent - 100) < 0.1);
+            var all7d = store.Query(UsageRange.Days7, null, now);
+            Require(all7d.First(r => r.AppName == "chrome").NetworkCount == 2);
+        });
+        yield return ("SpikeDetector triggers above threshold and enforces per-app cooldown", () =>
+        {
+            var detector = new SpikeDetector();
+            var now = DateTimeOffset.UtcNow;
+            var high = new Dictionary<string, (long, long)> { ["steam"] = (35L * 1024 * 1024, 0) };
+            var alert1 = detector.Evaluate("Wi-Fi", high, 5.0, 5.0, now);
+            Require(alert1 is { AppName: "steam" } && alert1.MbPerSec >= 6.9);
+            Require(detector.Evaluate("Wi-Fi", high, 5.0, 5.0, now.AddSeconds(20)) is null);
+            Require(detector.Evaluate("Wi-Fi", high, 5.0, 5.0, now.AddSeconds(65)) is not null);
+        });
+        yield return ("UptimeTracker computes 24h uptime percentage and outage transitions", () =>
+        {
+            var tracker = new UptimeTracker();
+            var start = new DateTimeOffset(2026, 12, 17, 10, 0, 0, TimeSpan.Zero);
+            tracker.Record("a", Health.Excellent, true, start);
+            tracker.Record("a", Health.Good, true, start.AddMinutes(5));
+            tracker.Record("a", Health.Offline, false, start.AddMinutes(10));
+            tracker.Record("a", Health.Excellent, true, start.AddMinutes(15));
+            var summary = tracker.Summarize("a", start.AddMinutes(15));
+            Require(summary.TotalSamples == 4 && summary.OutageCount == 1 && Math.Abs(summary.UptimePercent - 75.0) < 0.1);
+            Require(summary.Timeline.Length == 48);
+        });
+        yield return ("BufferbloatGrader assigns accurate A+ through F grades", () =>
+        {
+            Require(BufferbloatGrader.Evaluate(20, 23).Grade == "A+");
+            Require(BufferbloatGrader.Evaluate(20, 35).Grade == "A");
+            Require(BufferbloatGrader.Evaluate(20, 55).Grade == "B");
+            Require(BufferbloatGrader.Evaluate(20, 95).Grade == "C");
+            Require(BufferbloatGrader.Evaluate(20, 180).Grade == "D");
+            Require(BufferbloatGrader.Evaluate(20, 320).Grade == "F");
+        });
+        yield return ("DnsCatalog provides categorized presets and ranks reachable servers fastest first", () =>
+        {
+            Require(DnsCatalog.Presets.Count >= 8 && DnsCatalog.Find("cloudflare")?.PrimaryV4 == "1.1.1.1");
+            var ranked = DnsCatalog.Rank([
+                new(DnsCatalog.Presets[0], false, null, null, 0, 2),
+                new(DnsCatalog.Presets[1], true, 42.0, 40.0, 2, 2),
+                new(DnsCatalog.Presets[2], true, 18.5, 17.0, 2, 2)
+            ]);
+            Require(ranked[0].Preset.Id == DnsCatalog.Presets[2].Id && !ranked[2].Reachable);
+        });
+        yield return ("LocationProfileMatcher matches enabled SSID or gateway rules case-insensitively", () =>
+        {
+            var profiles = new[]
+            {
+                new LocationProfile("Disabled", "Office", "LowData", null, false),
+                new LocationProfile("Home", "192.168.1.1", "Balanced", null, true),
+                new LocationProfile("Travel", "iPhone", "LowData", 500, true)
+            };
+            Require(LocationProfileMatcher.Match(profiles, "Office", "10.0.0.1") is null);
+            Require(LocationProfileMatcher.Match(profiles, "MyWiFi", "192.168.1.1")?.Name == "Home");
+            Require(LocationProfileMatcher.Match(profiles, "Mirax iPhone 15", "172.20.10.1")?.Name == "Travel");
+        });
+        yield return ("HtmlReportBuilder generates safe encoded HTML report", () =>
+        {
+            var html = HtmlReportBuilder.Build(new ReportData(
+                DateTimeOffset.UtcNow, "2.0.0", "Office <Fiber>", "SmartAuto",
+                [new("Office <Fiber>", "Ethernet", "Excellent", 95, 22.4, 0, 50.0, 99.5, 1024 * 1024 * 120)],
+                [],
+                [new("chrome", 1024 * 1024 * 80, 1024 * 1024 * 10, 1024 * 1024 * 90, 75, 1)],
+                [],
+                [new(DateTimeOffset.UtcNow, "Office <Fiber>", "Switched")]));
+            Require(html.Contains("<!DOCTYPE html>") && html.Contains("Office &lt;Fiber&gt;") && !html.Contains("Office <Fiber>"));
+        });
+        yield return ("Strings localization translates Persian keys and falls back to English", () =>
+        {
+            Require(Strings.T("Settings", "فارسی") == "تنظیمات");
+            Require(Strings.T("Settings", "English") == "Settings");
+            Require(Strings.T("UnmappedKey", "فارسی") == "UnmappedKey");
+        });
+        yield return ("Settings v2.0 defaults enable new features and DeepCopy isolates new lists", () =>
+        {
+            var s = new Settings();
+            Require(s.GatewayCheckEnabled && s.CaptivePortalCheckEnabled && s.ProxyHealthCheckEnabled &&
+                    s.SwitchUndoToastEnabled && s.AppUsageTrackingEnabled && s.UptimeHistoryEnabled &&
+                    s.LocationProfilesEnabled && s.SoundAlertsEnabled);
+            var copy = s.DeepCopy();
+            copy.CustomWatchlist.Add(new("Test", "9.9.9.9", 443));
+            copy.LocationProfiles.Add(new("Office", "10.0.0.1", "Balanced"));
+            Require(copy.CustomWatchlist.Count == s.CustomWatchlist.Count + 1 && s.LocationProfiles.Count == 0);
+        });
     }
 
     private static void Switch(RouteMemory table, string path, string target) =>

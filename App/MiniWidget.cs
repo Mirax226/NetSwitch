@@ -9,6 +9,11 @@ internal sealed class MiniWidget : Form
     private readonly Action onSwitchNextBest;
     private readonly Action onHideRequested;
     private readonly ContextMenuStrip menu = new();
+    private readonly System.Windows.Forms.Timer fullscreenTimer = new() { Interval = 1000 };
+    private bool edgeSnapEnabled = true;
+    private bool autoHideFullscreen = true;
+    private bool hiddenByFullscreen;
+    private bool userVisible;
 
     private ThemePalette palette = ThemePalette.DarkTheme;
     private string adapterName = "NetSwitch";
@@ -46,7 +51,45 @@ internal sealed class MiniWidget : Form
         menu.Items.Add("Hide Floating Widget", null, (_, _) => onHideRequested());
         ContextMenuStrip = menu;
 
+        fullscreenTimer.Tick += (_, _) => CheckFullscreen();
+        fullscreenTimer.Start();
+
         ApplyTheme(ThemePalette.DarkTheme);
+    }
+
+    internal void ConfigureBehavior(bool edgeSnap, bool hideFullscreen)
+    {
+        edgeSnapEnabled = edgeSnap;
+        autoHideFullscreen = hideFullscreen;
+        if (!autoHideFullscreen && hiddenByFullscreen && userVisible)
+        {
+            hiddenByFullscreen = false;
+            Show();
+        }
+    }
+
+    internal void SetUserVisible(bool visible)
+    {
+        userVisible = visible;
+        hiddenByFullscreen = false;
+        if (visible) Show();
+        else Hide();
+    }
+
+    private void CheckFullscreen()
+    {
+        if (!userVisible || !autoHideFullscreen || dragging) return;
+        var fs = FullscreenDetector.IsFullscreenAppActive();
+        if (fs && Visible)
+        {
+            hiddenByFullscreen = true;
+            Hide();
+        }
+        else if (!fs && hiddenByFullscreen && !Visible)
+        {
+            hiddenByFullscreen = false;
+            Show();
+        }
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -114,6 +157,19 @@ internal sealed class MiniWidget : Form
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (dragging && edgeSnapEnabled)
+        {
+            var area = Screen.FromControl(this).WorkingArea;
+            var snap = ThemePalette.Scale(this, 18);
+            var pad = ThemePalette.Scale(this, 8);
+            var x = Left;
+            var y = Top;
+            if (Math.Abs(Left - area.Left) <= snap) x = area.Left + pad;
+            else if (Math.Abs(Right - area.Right) <= snap) x = area.Right - Width - pad;
+            if (Math.Abs(Top - area.Top) <= snap) y = area.Top + pad;
+            else if (Math.Abs(Bottom - area.Bottom) <= snap) y = area.Bottom - Height - pad;
+            Location = new Point(x, y);
+        }
         dragging = false;
         base.OnMouseUp(e);
     }
@@ -161,6 +217,7 @@ internal sealed class MiniWidget : Form
     {
         if (disposing)
         {
+            fullscreenTimer.Dispose();
             menu.Dispose();
             nameFont.Dispose();
             metaFont.Dispose();

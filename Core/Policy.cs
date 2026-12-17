@@ -91,6 +91,35 @@ public sealed record Settings
     public bool NotifyOnSwitch { get; set; } = true;
 
     [Browsable(false)] public string Theme { get; set; } = "Follow System";
+    [Browsable(false)] public string Language { get; set; } = "English";
+    [Browsable(false)] public bool ElevatedStartupTask { get; set; } = false;
+    [Browsable(false)] public bool GatewayCheckEnabled { get; set; } = true;
+    [Browsable(false)] public bool CaptivePortalCheckEnabled { get; set; } = true;
+    [Browsable(false)] public bool ProxyHealthCheckEnabled { get; set; } = true;
+    [Browsable(false)] public bool AutoDnsFailoverEnabled { get; set; } = true;
+    [Browsable(false)] public bool PersistentTrafficEnabled { get; set; } = true;
+    [Browsable(false)] public bool UptimeHistoryEnabled { get; set; } = true;
+    [Browsable(false)] public bool GlobalHotkeyEnabled { get; set; } = true;
+    [Browsable(false)] public string GlobalHotkey { get; set; } = "Ctrl+Alt+N";
+    [Browsable(false)] public bool SwitchUndoToastEnabled { get; set; } = true;
+    [Browsable(false)] public int SwitchUndoSeconds { get; set; } = 10;
+    [Browsable(false)] public bool SwitchHooksEnabled { get; set; } = true;
+    [Browsable(false)] public string SwitchHookCommand { get; set; } = "";
+    [Browsable(false)] public bool LocationProfilesEnabled { get; set; } = true;
+    [Browsable(false)] public List<LocationProfile> LocationProfiles { get; set; } = [];
+    [Browsable(false)] public bool AppUsageTrackingEnabled { get; set; } = true;
+    [Browsable(false)] public bool BackgroundSpikeAlertEnabled { get; set; } = true;
+    [Browsable(false)] public double SpikeAlertMbPerSec { get; set; } = 5.0;
+    [Browsable(false)] public bool MiniWidgetEdgeSnap { get; set; } = true;
+    [Browsable(false)] public bool MiniWidgetHideFullscreen { get; set; } = true;
+    [Browsable(false)] public bool SoundAlertsEnabled { get; set; } = true;
+    [Browsable(false)] public bool QuietMode { get; set; } = false;
+    [Browsable(false)] public List<WatchTarget> CustomWatchlist { get; set; } =
+    [
+        new("Cloudflare", "1.1.1.1", 443),
+        new("Google DNS", "8.8.8.8", 443)
+    ];
+
     [Browsable(false)] public List<string> Priority { get; set; } = [];
     [Browsable(false)] public Dictionary<string, AdapterSettings> Adapters { get; set; } = [];
     [Browsable(false)]
@@ -108,11 +137,21 @@ public sealed record Settings
     {
         Priority = [.. Priority],
         Adapters = Adapters.ToDictionary(pair => pair.Key, pair => pair.Value with { }),
-        Targets = Targets.Select(target => target with { }).ToList()
+        Targets = Targets.Select(target => target with { }).ToList(),
+        LocationProfiles = (LocationProfiles ?? []).Select(p => p with { }).ToList(),
+        CustomWatchlist = (CustomWatchlist ?? []).Select(w => w with { }).ToList()
     };
 }
 
-public sealed record AdapterSettings(string Alias = "", bool Excluded = false, bool DisableSpeed = false, double? DataCapMb = null);
+public sealed record AdapterSettings(
+    string Alias = "",
+    bool Excluded = false,
+    bool DisableSpeed = false,
+    double? DataCapMb = null,
+    string? PreferredDnsId = null,
+    string DataCapPeriod = "Session");
+public sealed record WatchTarget(string Name, string Host, int Port = 443);
+public sealed record LocationProfile(string Name, string MatchSsidOrGateway, string PresetName, double? DataCapMb = null, bool Enabled = true);
 public sealed record ProbeTarget(string Url, string IPv4, string IPv6, string DnsIPv4, string DnsIPv6);
 public sealed record NetworkState(string Id, int? Score, int Healthy, int Failures, int Poor, int Samples, bool Known = true);
 public sealed record SwitchDecision(string? TargetId, string Reason);

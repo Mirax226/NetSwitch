@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
+using NetSwitch.Core;
 
 namespace NetSwitch;
 
@@ -1683,6 +1684,296 @@ internal sealed class SmoothGrid : DataGridView
             var area = new Rectangle(16, ColumnHeadersHeight + 16, Math.Max(40, Width - 32), Math.Max(30, Height - ColumnHeadersHeight - 32));
             TextRenderer.DrawText(e.Graphics, emptyMessage, Font, area, emptyForeColor,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        }
+    }
+}
+
+internal sealed class FluentStepper : Control
+{
+    private ThemePalette palette = ThemePalette.DarkTheme;
+    private decimal minimum;
+    private decimal maximum = 100;
+    private decimal increment = 1;
+    private decimal value;
+    private int decimalPlaces;
+    private string unitSuffix = "";
+    private int hoverZone; // 0=none, 1=minus, 2=plus, 3=center
+    private bool pressed;
+    private readonly Font valFont = new("Segoe UI Semibold", 9.25f);
+    private readonly Font btnFont = new("Segoe UI Semibold", 11f);
+    private TextBox? editor;
+
+    internal event EventHandler? ValueChanged;
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal decimal Minimum
+    {
+        get => minimum;
+        set { minimum = value; if (maximum < minimum) maximum = minimum; if (this.value < minimum) Value = minimum; Invalidate(); }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal decimal Maximum
+    {
+        get => maximum;
+        set { maximum = value; if (minimum > maximum) minimum = maximum; if (this.value > maximum) Value = maximum; Invalidate(); }
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal decimal Increment { get => increment; set => increment = value <= 0 ? 1 : value; }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal int DecimalPlaces { get => decimalPlaces; set { decimalPlaces = Math.Clamp(value, 0, 3); Invalidate(); } }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal string UnitSuffix { get => unitSuffix; set { unitSuffix = value ?? ""; Invalidate(); } }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal decimal Value
+    {
+        get => value;
+        set
+        {
+            var lo = Math.Min(minimum, maximum);
+            var hi = Math.Max(minimum, maximum);
+            var clamped = Math.Clamp(Math.Round(value, decimalPlaces), lo, hi);
+            if (this.value == clamped) return;
+            this.value = clamped;
+            Invalidate();
+            ValueChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    internal FluentStepper()
+    {
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+        Cursor = Cursors.Hand;
+        Size = new Size(138, 32);
+    }
+
+    internal void ApplyTheme(ThemePalette theme)
+    {
+        palette = theme;
+        BackColor = theme.Surface;
+        Height = ThemePalette.Scale(this, 32);
+        Invalidate();
+    }
+
+    private Rectangle MinusRect => new(2, 2, ThemePalette.Scale(this, 30), Math.Max(10, Height - 5));
+    private Rectangle PlusRect => new(Width - ThemePalette.Scale(this, 30) - 2, 2, ThemePalette.Scale(this, 30), Math.Max(10, Height - 5));
+    private Rectangle CenterRect => new(MinusRect.Right + 2, 2, Math.Max(24, PlusRect.Left - MinusRect.Right - 4), Math.Max(10, Height - 5));
+
+    private void StepBy(int direction)
+    {
+        if (!Enabled) return;
+        Value = Math.Clamp(value + increment * direction, minimum, maximum);
+    }
+
+    private void BeginInlineEdit()
+    {
+        if (!Enabled || editor is not null) return;
+        var box = new TextBox
+        {
+            BorderStyle = BorderStyle.None,
+            TextAlign = HorizontalAlignment.Center,
+            Font = valFont,
+            BackColor = palette.SurfaceAlt,
+            ForeColor = palette.TextPrimary,
+            Text = value.ToString(decimalPlaces > 0 ? $"F{decimalPlaces}" : "0", System.Globalization.CultureInfo.InvariantCulture)
+        };
+        var cr = CenterRect;
+        box.Bounds = new Rectangle(cr.X + 2, (Height - box.PreferredHeight) / 2, Math.Max(20, cr.Width - 4), box.PreferredHeight);
+        box.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; CommitInlineEdit(save: true); }
+            else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; CommitInlineEdit(save: false); }
+        };
+        box.LostFocus += (_, _) => CommitInlineEdit(save: true);
+        editor = box;
+        Controls.Add(box);
+        box.Focus();
+        box.SelectAll();
+    }
+
+    private void CommitInlineEdit(bool save)
+    {
+        if (editor is null) return;
+        var box = editor;
+        editor = null;
+        if (save && decimal.TryParse(box.Text.Trim(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+            Value = parsed;
+        Controls.Remove(box);
+        box.Dispose();
+        Invalidate();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        var zone = MinusRect.Contains(e.Location) ? 1 : PlusRect.Contains(e.Location) ? 2 : CenterRect.Contains(e.Location) ? 3 : 0;
+        if (zone != hoverZone) { hoverZone = zone; Invalidate(); }
+        base.OnMouseMove(e);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        if (hoverZone != 0 || pressed) { hoverZone = 0; pressed = false; Invalidate(); }
+        base.OnMouseLeave(e);
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        Focus();
+        if (e.Button == MouseButtons.Left)
+        {
+            pressed = true;
+            if (MinusRect.Contains(e.Location)) StepBy(-1);
+            else if (PlusRect.Contains(e.Location)) StepBy(1);
+            else if (CenterRect.Contains(e.Location)) BeginInlineEdit();
+            Invalidate();
+        }
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (pressed) { pressed = false; Invalidate(); }
+        base.OnMouseUp(e);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (Enabled && e.Delta != 0) StepBy(e.Delta > 0 ? 1 : -1);
+        base.OnMouseWheel(e);
+    }
+
+    protected override bool IsInputKey(Keys keyData) =>
+        keyData is Keys.Left or Keys.Right or Keys.Up or Keys.Down || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode is Keys.Up or Keys.Right) { StepBy(1); e.Handled = true; }
+        else if (e.KeyCode is Keys.Down or Keys.Left) { StepBy(-1); e.Handled = true; }
+        else if (e.KeyCode == Keys.Enter) { BeginInlineEdit(); e.Handled = true; }
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var clearBg = Parent is { BackColor.A: 255 } p ? p.BackColor : palette.Surface;
+        g.Clear(clearBg);
+
+        var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+        var r = ThemePalette.Scale(this, 8);
+        using var pill = UiDraw.RoundedRect(rect, r);
+        using (var bg = new SolidBrush(Enabled ? palette.SurfaceAlt : palette.Surface))
+            g.FillPath(bg, pill);
+
+        // Hover pill on minus/plus buttons
+        if (Enabled && hoverZone is 1 or 2)
+        {
+            var zr = hoverZone == 1 ? MinusRect : PlusRect;
+            using var zp = UiDraw.RoundedRect(zr, ThemePalette.Scale(this, 6));
+            using var zb = new SolidBrush(pressed ? palette.AccentSoft : palette.SurfaceHover);
+            g.FillPath(zb, zp);
+        }
+
+        // Subtle bottom progress range indicator
+        if (maximum > minimum)
+        {
+            var ratio = (double)(value - minimum) / (double)(maximum - minimum);
+            var trackW = Math.Max(10, Width - r * 2);
+            var fillW = Math.Clamp((int)Math.Round(trackW * ratio), 0, trackW);
+            if (fillW > 0)
+            {
+                using var prog = new SolidBrush(Enabled ? Color.FromArgb(170, palette.Accent) : palette.Border);
+                g.FillRectangle(prog, r, Height - 3, fillW, 2);
+            }
+        }
+
+        var borderColor = hoverZone != 0 && Enabled ? palette.BorderHover : palette.Border;
+        using (var pen = new Pen(borderColor, 1f))
+            g.DrawPath(pen, pill);
+
+        var btnFg = Enabled ? palette.TextSecondary : palette.TextMuted;
+        TextRenderer.DrawText(g, "−", btnFont, MinusRect, hoverZone == 1 && Enabled ? palette.AccentLight : btnFg,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        TextRenderer.DrawText(g, "+", btnFont, PlusRect, hoverZone == 2 && Enabled ? palette.AccentLight : btnFg,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+        if (editor is null)
+        {
+            var formatted = value.ToString(decimalPlaces > 0 ? $"F{decimalPlaces}" : "0", System.Globalization.CultureInfo.InvariantCulture);
+            var display = string.IsNullOrEmpty(unitSuffix) ? formatted : $"{formatted} {unitSuffix}";
+            TextRenderer.DrawText(g, display, valFont, CenterRect, Enabled ? palette.TextPrimary : palette.TextMuted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            valFont.Dispose();
+            btnFont.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}
+
+internal sealed class UptimeTimelineBar : Control
+{
+    private ThemePalette palette = ThemePalette.DarkTheme;
+    private UptimeState[] states = [];
+
+    internal UptimeTimelineBar()
+    {
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        Height = 20;
+    }
+
+    internal void ApplyTheme(ThemePalette theme)
+    {
+        palette = theme;
+        BackColor = theme.Surface;
+        Invalidate();
+    }
+
+    internal void SetStates(UptimeState[] timeline)
+    {
+        states = timeline ?? [];
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var clearBg = Parent is { BackColor.A: 255 } p ? p.BackColor : palette.Surface;
+        g.Clear(clearBg);
+
+        var count = states.Length == 0 ? 48 : states.Length;
+        var gap = 2f;
+        var segW = Math.Max(2f, (Width - gap * (count - 1)) / count);
+        var segH = Math.Max(8, Height - 4);
+        for (var i = 0; i < count; i++)
+        {
+            var st = i < states.Length ? states[i] : UptimeState.Unknown;
+            var color = st switch
+            {
+                UptimeState.Healthy => palette.Success,
+                UptimeState.Degraded => palette.Warning,
+                UptimeState.Offline => palette.Danger,
+                _ => palette.Border
+            };
+            var x = (int)Math.Round(i * (segW + gap));
+            var w = Math.Max(2, (int)Math.Floor(segW));
+            using var path = UiDraw.RoundedRect(new Rectangle(x, 2, w, segH), Math.Min(3, w / 2));
+            using var brush = new SolidBrush(color);
+            g.FillPath(brush, path);
         }
     }
 }

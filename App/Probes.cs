@@ -169,30 +169,60 @@ internal static class Probes
         catch (Exception error) when (ProbeFailure(error)) { return null; }
     }
 
-    private static async Task<bool> Dns(Adapter adapter, IPAddress address, int timeout, CancellationToken token)
+    private static async Task<bool> Dns(Adapter adapter, IPAddress address, int timeout, CancellationToken token) =>
+        (await DnsTimedAsync(adapter, address, timeout, token).ConfigureAwait(false)).HasValue;
+
+    internal static async Task<double?> DnsTimedAsync(Adapter adapter, IPAddress address, int timeout, CancellationToken token)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(timeout);
-        // DNS question: example.com, type A, class IN. Connected UDP filters the peer.
         byte[] query = [0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 101, 120, 97, 109, 112, 108, 101,
             3, 99, 111, 109, 0, 0, 1, 0, 1];
         RandomNumberGenerator.Fill(query.AsSpan(0, 2));
         try
         {
+            var sw = Stopwatch.StartNew();
             using var socket = await WindowsNetwork.Connect(adapter, address, 53, SocketType.Dgram, limit.Token)
                 .ConfigureAwait(false);
             await socket.SendAsync(query.AsMemory(), SocketFlags.None, limit.Token).ConfigureAwait(false);
             var reply = new byte[512];
             var read = await socket.ReceiveAsync(reply.AsMemory(), SocketFlags.None, limit.Token).ConfigureAwait(false);
-            return read >= query.Length && reply.AsSpan(0, 2).SequenceEqual(query.AsSpan(0, 2)) &&
+            sw.Stop();
+            var ok = read >= query.Length && reply.AsSpan(0, 2).SequenceEqual(query.AsSpan(0, 2)) &&
                 (reply[2] & 0x82) == 0x80 && (reply[3] & 0x0f) == 0 &&
                 BinaryPrimitives.ReadUInt16BigEndian(reply.AsSpan(6)) > 0 &&
                 reply.AsSpan(12, query.Length - 12).SequenceEqual(query.AsSpan(12));
+            return ok ? sw.Elapsed.TotalMilliseconds : null;
         }
         catch (Exception error) when (ProbeFailure(error))
         {
             token.ThrowIfCancellationRequested();
-            return false;
+            return null;
+        }
+    }
+
+    internal static async Task<double?> TcpPingAsync(Adapter adapter, string hostOrIp, int port, int timeout, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(timeout);
+        try
+        {
+            IPAddress? address = IPAddress.TryParse(hostOrIp, out var parsed) ? parsed : null;
+            if (address is null)
+            {
+                var resolved = await System.Net.Dns.GetHostAddressesAsync(hostOrIp, limit.Token).ConfigureAwait(false);
+                address = resolved.FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork) ?? resolved.FirstOrDefault();
+            }
+            if (address is null) return null;
+            var sw = Stopwatch.StartNew();
+            using var socket = await WindowsNetwork.Connect(adapter, address, port, SocketType.Stream, limit.Token).ConfigureAwait(false);
+            sw.Stop();
+            return sw.Elapsed.TotalMilliseconds;
+        }
+        catch (Exception error) when (ProbeFailure(error))
+        {
+            token.ThrowIfCancellationRequested();
+            return null;
         }
     }
 

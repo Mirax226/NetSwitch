@@ -14,16 +14,19 @@ internal sealed class TrayFlyout : Form
     private readonly Action onOpenDiagnostics;
     private readonly Action onOpenSettings;
     private readonly Action onExit;
+    private readonly Action? onOpenInsights;
+    private readonly Action? onToggleQuiet;
     private readonly Func<Adapter, string> displayName;
     private readonly Func<string, bool> isExcluded;
 
     private ThemePalette palette = ThemePalette.DarkTheme;
     private MonitorSnapshot? snapshot;
-    private bool armed, paused;
+    private bool armed, paused, quiet;
 
     private readonly BrandBadge brandBadge = new();
     private readonly Label titleLabel = new() { AutoSize = true, Text = "NetSwitch" };
     private readonly StatusPill statePill = new();
+    private readonly RoundedButton quietButton = new() { Text = "Quiet", Variant = ButtonVariant.Ghost };
     private readonly RoundedButton openButton = new() { Text = "Open ↗", Variant = ButtonVariant.Ghost };
 
     private readonly CardPanel heroCard = new() { Dock = DockStyle.Fill, Padding = new(12, 10, 12, 10), Margin = new(0, 0, 0, 8) };
@@ -61,7 +64,9 @@ internal sealed class TrayFlyout : Form
         Action onTogglePause,
         Action onOpenDiagnostics,
         Action onOpenSettings,
-        Action onExit)
+        Action onExit,
+        Action? onOpenInsights = null,
+        Action? onToggleQuiet = null)
     {
         this.displayName = displayName;
         this.isExcluded = isExcluded;
@@ -73,6 +78,8 @@ internal sealed class TrayFlyout : Form
         this.onOpenDiagnostics = onOpenDiagnostics;
         this.onOpenSettings = onOpenSettings;
         this.onExit = onExit;
+        this.onOpenInsights = onOpenInsights;
+        this.onToggleQuiet = onToggleQuiet;
 
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
@@ -140,9 +147,14 @@ internal sealed class TrayFlyout : Form
         left.Controls.AddRange([brandBadge, titleLabel, statePill]);
         header.Controls.Add(left, 0, 0);
 
+        var rightHeader = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = new(0), Padding = new(0) };
         openButton.Margin = new(4, 0, 0, 0);
         openButton.Click += (_, _) => { HideImmediate(); onOpenDashboard(); };
-        header.Controls.Add(openButton, 1, 0);
+        quietButton.Margin = new(0, 0, 0, 0);
+        quietButton.Visible = onToggleQuiet is not null;
+        quietButton.Click += (_, _) => onToggleQuiet?.Invoke();
+        rightHeader.Controls.AddRange([openButton, quietButton]);
+        header.Controls.Add(rightHeader, 1, 0);
         root.Controls.Add(header, 0, 0);
 
         // Row 1: Hero Active Connection + Mini Sparkline
@@ -201,7 +213,8 @@ internal sealed class TrayFlyout : Form
         exitButton.Margin = new(0);
         armButton.Click += (_, _) => { HideImmediate(); onEnableSwitching(); };
         pauseButton.Click += (_, _) => onTogglePause();
-        diagButton.Click += (_, _) => { HideImmediate(); onOpenDiagnostics(); };
+        diagButton.Click += (_, _) => { HideImmediate(); if (onOpenInsights is not null) onOpenInsights(); else onOpenDiagnostics(); };
+        if (onOpenInsights is not null) diagButton.Text = "Tools";
         settingsButton.Click += (_, _) => { HideImmediate(); onOpenSettings(); };
         exitButton.Click += (_, _) => { HideImmediate(); onExit(); };
         footer.Controls.Add(armButton, 0, 0);
@@ -227,16 +240,19 @@ internal sealed class TrayFlyout : Form
         miniSparkline.ApplyTheme(theme);
         modeBar.ApplyTheme(theme);
         connectionList.ApplyTheme(theme);
-        foreach (var btn in new[] { openButton, armButton, pauseButton, diagButton, settingsButton, exitButton })
+        foreach (var btn in new[] { openButton, quietButton, armButton, pauseButton, diagButton, settingsButton, exitButton })
             btn.ApplyTheme(theme);
         Invalidate(true);
     }
 
-    internal void UpdateState(MonitorSnapshot? snap, Mode mode, bool isArmed, bool isPaused, bool recoveryPending)
+    internal void UpdateState(MonitorSnapshot? snap, Mode mode, bool isArmed, bool isPaused, bool recoveryPending, bool isQuiet = false)
     {
         snapshot = snap;
         armed = isArmed;
         paused = isPaused;
+        quiet = isQuiet;
+        quietButton.Text = quiet ? "Quiet ✓" : "Quiet";
+        quietButton.Variant = quiet ? ButtonVariant.Default : ButtonVariant.Ghost;
 
         suppressModeEvent = true;
         modeBar.SelectedIndex = (int)mode;

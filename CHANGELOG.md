@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.0.0 — 2026-12-17
+
+### Complete Network Intelligence, Insights & Automation Suite
+- **Unified Insights & Network Tools Hub (`App/InsightsDialog.cs`, `Ctrl+I`)**:
+  - **Per-Application Usage & Historical Data (`Core/Analytics.cs`, `App/ProcessTraffic.cs`)**: Zero-driver per-app traffic attribution persisted across **Today / 7 Days / 30 Days / All Time** and filterable by **All Networks** or any individual adapter, plus configurable **Background Traffic Spike Alerts**.
+  - **24-Hour Uptime & Health Timeline (`UptimeTracker`, `UptimeTimelineBar`)**: Status-page style 24h uptime bar, outage counter, **Gateway vs ISP** router ping separation, **Captive Portal** detection with one-click sign-in banner, and **Proxy / TUN Egress Health** monitoring.
+  - **Per-Adapter DNS Benchmark & Switcher (`Core/DnsCatalog.cs`, `App/NetworkTools.cs`)**: Benchmark categorized DNS providers (*General*, *Ad-Blocking*, *Gaming / Bypass*: Cloudflare, Google, Quad9, OpenDNS, AdGuard, Shecan, Electro, Radar, Begzar) directly bound to any physical adapter, apply with one click, reset to DHCP, or flush DNS cache.
+  - **Side-by-Side ISP Compare, Bufferbloat Grading (`A+..F`) & Custom Watchlist**: Compare idle vs loaded latency (Bufferbloat), download speed, DNS speed, and custom user watchlist hosts across all connections simultaneously.
+  - **Safe Windows Network Quality Optimizer & Visual Hop Inspector**: Audits TCP Auto-Tuning, Path MTU, DNS speed, and DNS cache with reversible journal rollback (`Restore Windows Defaults`), visual progressive Hop Tracer (`PC → Router → ISP → Target`), and one-click **HTML / Print-to-PDF Network Quality Report** export (`Core/ReportExport.cs`).
+- **Interactive Undo Switch Toast (`App/SwitchToast.cs`)**: Switches immediately and displays a sleek 10-second (customizable `3–60s`) corner toast with a live countdown bar and one-click **Undo** button to switch right back.
+- **Full Automation, Hotkeys, Localization & Widget Polish (`App/SystemIntegration.cs`, `Core/Localization.cs`)**:
+  - Seamless **Administrator Startup Task** (no UAC prompt on Windows login), configurable **Global Hotkey** (`Ctrl+Alt+N`), **Switch Hooks** (custom command/script on switch), toggleable **Location Profiles** (SSID/Gateway matching), **Subtle Sound Cues**, **Quiet / Focus Mode** in Tray Flyout, **Magnetic Edge Snap + Fullscreen Auto-Hide** for Mini Widget, and **English / فارسی** UI language support.
+- **Modern Settings Overhaul (`App/SettingsDialog.cs`, `FluentStepper`)**:
+  - Replaced legacy Win32 `NumericUpDown` boxes with custom rounded **`FluentStepper`** controls (`−  5 s  +` with range bar, mouse-wheel, and inline edit), fixed `&` mnemonic underscore rendering in section titles, and added a dedicated **Features & Automation** tab where every feature can be toggled ON/OFF (default ON) and customized.
+
 ## v1.5.0 — 2026-12-17
 
 ### Minimalist Linear / Fluent Visual Redesign
