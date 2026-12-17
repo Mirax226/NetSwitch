@@ -106,14 +106,14 @@ internal sealed class Dashboard : Form
         try { events = soak is null ? JsonFile.Read<List<SwitchEvent>>(Preferences.History) ?? [] : []; }
         catch (Exception error) { events = []; status = $"History could not be loaded. {error.Message}"; }
 
-        appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        appIcon = BrandIcons.LoadAppIcon();
         Icon = appIcon;
         indicators = new Dictionary<string, Icon>
         {
-            ["Off"] = Indicator(Color.FromArgb(119, 130, 148)),
-            ["Healthy"] = Indicator(Color.FromArgb(16, 185, 129)),
-            ["Degraded"] = Indicator(Color.FromArgb(245, 158, 11)),
-            ["Offline"] = Indicator(Color.FromArgb(239, 68, 68))
+            ["Off"] = BrandIcons.CreateTrayIcon(Color.FromArgb(148, 163, 184)),
+            ["Healthy"] = BrandIcons.CreateTrayIcon(Color.FromArgb(16, 185, 129)),
+            ["Degraded"] = BrandIcons.CreateTrayIcon(Color.FromArgb(245, 158, 11)),
+            ["Offline"] = BrandIcons.CreateTrayIcon(Color.FromArgb(244, 63, 94))
         };
         tray.Icon = indicators["Off"];
         Build();
@@ -1531,27 +1531,6 @@ internal sealed class Dashboard : Form
     private static IEnumerable<Control> Descendants(Control root) =>
         root.Controls.Cast<Control>().SelectMany(child => Descendants(child).Prepend(child));
 
-    private static Icon Indicator(Color color)
-    {
-        using var bitmap = new Bitmap(32, 32);
-        using var graphic = Graphics.FromImage(bitmap);
-        graphic.SmoothingMode = SmoothingMode.AntiAlias;
-        var rect = new Rectangle(1, 1, 29, 29);
-        var lighter = Color.FromArgb(255, Math.Min(255, color.R + 28), Math.Min(255, color.G + 28), Math.Min(255, color.B + 28));
-        var darker = Color.FromArgb(255, Math.Max(0, color.R - 24), Math.Max(0, color.G - 24), Math.Max(0, color.B - 24));
-        using var fill = new LinearGradientBrush(rect, lighter, darker, LinearGradientMode.ForwardDiagonal);
-        using var ring = new Pen(Color.FromArgb(115, Color.White), 1.4f);
-        using var pen = new Pen(Color.White, 2.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
-        graphic.FillEllipse(fill, rect);
-        graphic.DrawEllipse(ring, rect);
-        graphic.DrawLines(pen, [new Point(8, 13), new Point(23, 13), new Point(19, 9)]);
-        graphic.DrawLines(pen, [new Point(24, 19), new Point(9, 19), new Point(13, 23)]);
-        var handle = bitmap.GetHicon();
-        try { return (Icon)Icon.FromHandle(handle).Clone(); }
-        finally { DestroyIcon(handle); }
-    }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ChangeWindowMessageFilterEx(IntPtr hwnd, uint msg, uint action, IntPtr changeInfo);
 
     private void Open()

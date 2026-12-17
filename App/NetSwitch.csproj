@@ -9,5 +9,6 @@
   <ItemGroup>
     <ProjectReference Include="../Core/NetSwitch.Core.csproj" />
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+    <EmbeddedResource Include="NetSwitch.ico" LogicalName="NetSwitch.ico" />
   </ItemGroup>
 </Project>

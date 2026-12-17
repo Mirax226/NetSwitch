@@ -12,6 +12,7 @@ internal sealed class HistoryDialog : Form
     private readonly Label summaryLabel = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
     private readonly Font headerFont = new("Segoe UI Semibold", 9f);
     private readonly Font badgeFont = new("Segoe UI Semibold", 8.25f);
+    private readonly Icon? dialogIcon;
 
     internal HistoryDialog(List<SwitchEvent> events, Action? onClear, bool dark)
     {
@@ -20,6 +21,8 @@ internal sealed class HistoryDialog : Form
         palette = ThemePalette.For(dark);
 
         Text = "Switch History";
+        dialogIcon = BrandIcons.LoadAppIcon();
+        if (dialogIcon is not null) Icon = dialogIcon;
         Font = new("Segoe UI", 9.25f);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
@@ -166,6 +169,7 @@ internal sealed class HistoryDialog : Form
     {
         if (disposing)
         {
+            dialogIcon?.Dispose();
             headerFont.Dispose();
             badgeFont.Dispose();
         }

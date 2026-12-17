@@ -39,6 +39,7 @@ internal sealed class SettingsDialog : Form
     private readonly Font sectionFont = new("Segoe UI Semibold", 9.5f);
     private readonly Font descFont = new("Segoe UI", 8.25f);
     private readonly Font gridHeaderFont = new("Segoe UI Semibold", 8.75f);
+    private readonly Icon? dialogIcon;
 
     internal Settings? Value { get; private set; }
     internal bool StartWithWindows => startupSwitch.Checked;
@@ -56,6 +57,8 @@ internal sealed class SettingsDialog : Form
         palette = ThemePalette.For(dark);
 
         Text = "NetSwitch Settings";
+        dialogIcon = BrandIcons.LoadAppIcon();
+        if (dialogIcon is not null) Icon = dialogIcon;
         Font = new("Segoe UI", 9.25f);
         StartPosition = FormStartPosition.CenterParent;
         ShowInTaskbar = false;
@@ -643,6 +646,7 @@ internal sealed class SettingsDialog : Form
     {
         if (disposing)
         {
+            dialogIcon?.Dispose();
             titleFont.Dispose();
             sectionFont.Dispose();
             descFont.Dispose();

@@ -163,6 +163,60 @@ internal sealed class BrandBadge : Control
     }
 }
 
+internal static class BrandIcons
+{
+    internal static Icon? LoadAppIcon()
+    {
+        try
+        {
+            using var stream = typeof(BrandBadge).Assembly.GetManifestResourceStream("NetSwitch.ico");
+            if (stream is not null) return new Icon(stream);
+        }
+        catch { }
+        try { return Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+        catch { return null; }
+    }
+
+    internal static Icon CreateTrayIcon(Color? statusDotColor)
+    {
+        using var bitmap = new Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bitmap);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.CompositingQuality = CompositingQuality.HighQuality;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.Clear(Color.Transparent);
+
+        var rect = new Rectangle(1, 1, 29, 29);
+        using var path = UiDraw.RoundedRect(rect, 8);
+        using var grad = new LinearGradientBrush(rect, ThemePalette.DarkTheme.Accent, ThemePalette.DarkTheme.Info, LinearGradientMode.ForwardDiagonal);
+        g.FillPath(grad, path);
+
+        var sheenRect = new Rectangle(rect.X + 1, rect.Y + 1, rect.Width - 2, rect.Height / 2);
+        using var sheenPath = UiDraw.RoundedRect(sheenRect, 6);
+        using var sheen = new LinearGradientBrush(sheenRect, Color.FromArgb(65, Color.White), Color.FromArgb(0, Color.White), LinearGradientMode.Vertical);
+        g.FillPath(sheen, sheenPath);
+
+        using var pen = new Pen(Color.White, 2.3f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(pen, [new PointF(8f, 12.5f), new PointF(23f, 12.5f), new PointF(19f, 8.5f)]);
+        g.DrawLines(pen, [new PointF(24f, 19.5f), new PointF(9f, 19.5f), new PointF(13f, 23.5f)]);
+
+        if (statusDotColor is { } dotColor)
+        {
+            using var ringBrush = new SolidBrush(Color.FromArgb(240, 12, 17, 28));
+            using var dotBrush = new SolidBrush(dotColor);
+            g.FillEllipse(ringBrush, 19, 19, 13, 13);
+            g.FillEllipse(dotBrush, 21, 21, 9, 9);
+        }
+
+        var handle = bitmap.GetHicon();
+        try { return (Icon)Icon.FromHandle(handle).Clone(); }
+        finally { DestroyIcon(handle); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr icon);
+}
+
 internal sealed class CardPanel : Panel
 {
     private ThemePalette palette = ThemePalette.DarkTheme;

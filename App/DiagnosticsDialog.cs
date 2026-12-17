@@ -39,6 +39,7 @@ internal sealed class DiagnosticsDialog : Form
     private string? preferredAdapterId;
     private readonly Font boldCellFont = new("Segoe UI Semibold", 9f);
     private readonly Font badgeFont = new("Segoe UI Semibold", 8.25f);
+    private readonly Icon? dialogIcon;
 
     internal DiagnosticsDialog(
         Settings settings,
@@ -62,6 +63,8 @@ internal sealed class DiagnosticsDialog : Form
         this.isRecoveryPending = isRecoveryPending;
         this.onApplyTuning = onApplyTuning;
         palette = ThemePalette.For(dark);
+        dialogIcon = BrandIcons.LoadAppIcon();
+        if (dialogIcon is not null) Icon = dialogIcon;
 
         Text = "NetSwitch Diagnostics & Health Inspector";
         Font = new("Segoe UI", 9.25f);
@@ -549,6 +552,7 @@ internal sealed class DiagnosticsDialog : Form
     {
         if (disposing)
         {
+            dialogIcon?.Dispose();
             boldCellFont.Dispose();
             badgeFont.Dispose();
         }
