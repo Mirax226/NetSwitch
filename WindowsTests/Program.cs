@@ -594,18 +594,31 @@ internal static class Program
             }
         }
 
-        // SwitchToast
-        Action noop = () => { };
-        using var toast = (Form)Activator.CreateInstance(Type("SwitchToast"), Internal, null, [noop], null)!;
+        // SwitchToast (verify second ShowSwitch updates undo callback — regression test)
+        var undoCalled = 0;
+        Action firstUndo = () => undoCalled = 1;
+        Action secondUndo = () => undoCalled = 2;
+        using var toast = (Form)Activator.CreateInstance(Type("SwitchToast"), Internal, null, [firstUndo], null)!;
         _ = toast.Handle;
+        var toastShow = Type("SwitchToast").GetMethod("ShowSwitch", Internal)!;
         Type("SwitchToast").GetMethod("ApplyTheme", Internal)!.Invoke(toast, [forMethod.Invoke(null, [true])]);
-        Type("SwitchToast").GetMethod("ShowSwitch", Internal)!.Invoke(toast, ["Backup LTE", "Office Fiber offline", 10]);
-        if (!string.IsNullOrWhiteSpace(captureDir))
-        {
-            toast.Location = new Point(-32000, -32000);
-            SaveFormShot(toast, Path.Combine(captureDir, "toast-dark.png"));
-        }
+        toastShow.Invoke(toast, ["Backup LTE", "Office Fiber offline", 10, firstUndo]);
+        toastShow.Invoke(toast, ["USB Hotspot", "Backup LTE degraded", 10, secondUndo]);
+        var undoBtn = Descendants(toast).First(c => c.Text.StartsWith("Undo", StringComparison.Ordinal));
+        typeof(Control).GetMethod("OnClick", Internal)!.Invoke(undoBtn, [EventArgs.Empty]);
+        Require(undoCalled == 2, $"SwitchToast invoked stale undo callback ({undoCalled}).");
         toast.Hide();
+
+        // Live x64 Windows ProcessTrafficMonitor P/Invoke verification (GetExtendedTcpTable / GetExtendedUdpTable / GetProcessIoCounters)
+        var ptmType = Type("ProcessTrafficMonitor");
+        var ptm = Activator.CreateInstance(ptmType, nonPublic: true)!;
+        var attrMethod = ptmType.GetMethod("AttributeTraffic", Internal)!;
+        var attributed = (Dictionary<string, (long Rx, long Tx)>)attrMethod.Invoke(ptm, [100_000L, 25_000L])!;
+        Require(attributed.Count > 0, "ProcessTrafficMonitor returned no attributed traffic.");
+        var sumRx = attributed.Values.Sum(v => v.Rx);
+        var sumTx = attributed.Values.Sum(v => v.Tx);
+        Require(Math.Abs(sumRx - 100_000L) <= attributed.Count && Math.Abs(sumTx - 25_000L) <= attributed.Count,
+            $"ProcessTrafficMonitor totals drifted: Rx={sumRx}, Tx={sumTx}.");
 
         // Dual tray icon styles (Brand + Dot vs Status Color background)
         var createTray = Type("BrandIcons").GetMethod("CreateTrayIcon", Internal)!;

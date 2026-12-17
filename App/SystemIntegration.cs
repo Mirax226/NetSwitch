@@ -146,9 +146,9 @@ internal static class SwitchHookRunner
     {
         if (string.IsNullOrWhiteSpace(commandTemplate)) return;
         var expanded = commandTemplate
-            .Replace("%ADAPTER%", adapter, StringComparison.OrdinalIgnoreCase)
-            .Replace("%PREVIOUS%", previous, StringComparison.OrdinalIgnoreCase)
-            .Replace("%REASON%", reason, StringComparison.OrdinalIgnoreCase)
+            .Replace("%ADAPTER%", SanitizeToken(adapter), StringComparison.OrdinalIgnoreCase)
+            .Replace("%PREVIOUS%", SanitizeToken(previous), StringComparison.OrdinalIgnoreCase)
+            .Replace("%REASON%", SanitizeToken(reason), StringComparison.OrdinalIgnoreCase)
             .Replace("%METERED%", metered ? "true" : "false", StringComparison.OrdinalIgnoreCase);
 
         _ = Task.Run(() =>
@@ -164,5 +164,11 @@ internal static class SwitchHookRunner
             }
             catch { }
         });
+    }
+
+    private static string SanitizeToken(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return "";
+        return string.Concat(value.Where(c => c is not ('&' or '|' or ';' or '>' or '<' or '^' or '%' or '"' or '\r' or '\n')));
     }
 }

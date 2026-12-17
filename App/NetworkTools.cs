@@ -361,8 +361,10 @@ internal static class NetworkTools
         if (!Program.Elevated)
             return (false, "Administrator access is required to apply Windows network optimizations.");
 
-        var originalDns = activeAdapter?.DnsServers.Select(ip => ip.ToString()).ToArray();
-        var journal = new OptimizerJournal(DateTimeOffset.UtcNow, activeAdapter?.Name, originalDns, "normal");
+        var originalDns = activeAdapter?.DnsServers.Where(ip => ip.AddressFamily == AddressFamily.InterNetwork)
+            .Select(ip => ip.ToString()).ToArray();
+        var originalTcp = DetectTcpAutoTuningLevel();
+        var journal = new OptimizerJournal(DateTimeOffset.UtcNow, activeAdapter?.Name, originalDns, originalTcp);
         try { JsonFile.Write(journalPath, journal); } catch { }
 
         var notes = new List<string>();
@@ -387,15 +389,44 @@ internal static class NetworkTools
         if (journal is null)
             return (false, "No saved optimizer backup found.");
 
-        RunProcess("netsh", "int tcp set global autotuninglevel=normal");
+        var validLevel = journal.OriginalTcpAutoTuning is "normal" or "disabled" or "restricted" or "highlyrestricted" or "experimental"
+            ? journal.OriginalTcpAutoTuning : "normal";
+        RunProcess("netsh", $"int tcp set global autotuninglevel={validLevel}");
         if (!string.IsNullOrWhiteSpace(journal.AdapterName))
         {
             var safeName = journal.AdapterName.Replace("\"", "");
-            RunProcess("netsh", $"interface ip set dns name=\"{safeName}\" source=dhcp");
+            var savedV4 = (journal.OriginalDnsServers ?? [])
+                .Where(s => IPAddress.TryParse(s, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork)
+                .ToArray();
+            if (savedV4.Length > 0)
+            {
+                RunProcess("netsh", $"interface ip set dns name=\"{safeName}\" static {savedV4[0]} primary validate=no");
+                for (var i = 1; i < savedV4.Length; i++)
+                    RunProcess("netsh", $"interface ip add dns name=\"{safeName}\" {savedV4[i]} index={i + 1} validate=no");
+            }
+            else
+            {
+                RunProcess("netsh", $"interface ip set dns name=\"{safeName}\" source=dhcp");
+            }
         }
         FlushDns();
         try { File.Delete(journalPath); } catch { }
         return (true, "Restored original Windows TCP & DNS settings.");
+    }
+
+    private static string DetectTcpAutoTuningLevel()
+    {
+        var (_, tcpOut) = RunProcess("netsh", "int tcp show global");
+        foreach (var line in tcpOut.Split('\n'))
+        {
+            if (!line.Contains("Receive Window Auto-Tuning Level", StringComparison.OrdinalIgnoreCase)) continue;
+            var colon = line.IndexOf(':');
+            if (colon < 0) continue;
+            var val = line[(colon + 1)..].Trim().ToLowerInvariant();
+            if (val is "normal" or "disabled" or "restricted" or "highlyrestricted" or "experimental")
+                return val;
+        }
+        return "normal";
     }
 
     internal static (bool Ok, string Output) RunProcess(string fileName, string arguments, int timeoutMs = 8000)
@@ -410,12 +441,18 @@ internal static class NetworkTools
                 RedirectStandardError = true
             });
             if (proc is null) return (false, $"Failed to start {fileName}.");
+            // Read redirected streams asynchronously BEFORE WaitForExit to prevent OS pipe buffer deadlocks.
+            var outTask = proc.StandardOutput.ReadToEndAsync();
+            var errTask = proc.StandardError.ReadToEndAsync();
             if (!proc.WaitForExit(timeoutMs))
             {
                 try { proc.Kill(); } catch { }
                 return (false, $"{fileName} timed out.");
             }
-            var text = (proc.StandardOutput.ReadToEnd() + " " + proc.StandardError.ReadToEnd()).Trim();
+            Task.WhenAll(outTask, errTask).Wait(1000);
+            var stdout = outTask.IsCompletedSuccessfully ? outTask.Result : "";
+            var stderr = errTask.IsCompletedSuccessfully ? errTask.Result : "";
+            var text = (stdout + " " + stderr).Trim();
             return (proc.ExitCode == 0, text);
         }
         catch (Exception ex) { return (false, ex.Message); }

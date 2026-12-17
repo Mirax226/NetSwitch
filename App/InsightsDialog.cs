@@ -289,6 +289,12 @@ internal sealed class InsightsDialog : Form
         layout.Controls.Add(proxyCard, 0, 0);
 
         uptimeStack.BackColor = palette.Canvas;
+        uptimeStack.SizeChanged += (_, _) =>
+        {
+            var cardW = Math.Max(360, uptimeStack.ClientSize.Width - ThemePalette.Scale(this, 24));
+            foreach (Control c in uptimeStack.Controls)
+                if (c is CardPanel) c.Width = cardW;
+        };
         layout.Controls.Add(uptimeStack, 0, 1);
         page.Controls.Add(layout);
         return page;
@@ -321,7 +327,8 @@ internal sealed class InsightsDialog : Form
             var todayVol = TrafficFormat.Volume(usageStore.TotalBytes(item.Adapter.Id, UsageRange.Today, now));
             var monthVol = TrafficFormat.Volume(usageStore.TotalBytes(item.Adapter.Id, UsageRange.Days30, now));
 
-            var card = new CardPanel { Width = ThemePalette.Scale(this, 880), Height = ThemePalette.Scale(this, 88), Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 10) };
+            var cardW = Math.Max(360, (uptimeStack.ClientSize.Width > 0 ? uptimeStack.ClientSize.Width : ThemePalette.Scale(this, 880)) - ThemePalette.Scale(this, 24));
+            var card = new CardPanel { Width = cardW, Height = ThemePalette.Scale(this, 88), Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 10) };
             card.ApplyTheme(palette);
             var top = new TableLayoutPanel { Dock = DockStyle.Top, Height = ThemePalette.Scale(this, 24), ColumnCount = 2, BackColor = palette.Surface };
             top.ColumnStyles.Add(new(SizeType.Percent, 100));

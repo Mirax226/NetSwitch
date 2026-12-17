@@ -4,7 +4,7 @@ namespace NetSwitch;
 
 internal sealed class SwitchToast : Form
 {
-    private readonly Action onUndo;
+    private Action onUndo;
     private readonly System.Windows.Forms.Timer countdownTimer = new() { Interval = 100 };
     private readonly RoundedButton undoButton = new() { Text = "Undo", Variant = ButtonVariant.Primary, AutoSize = false };
     private readonly RoundedButton closeButton = new() { Text = "×", Variant = ButtonVariant.Ghost, AutoSize = false };
@@ -32,7 +32,7 @@ internal sealed class SwitchToast : Form
         {
             countdownTimer.Stop();
             Hide();
-            onUndo();
+            this.onUndo();
         };
         closeButton.Click += (_, _) =>
         {
@@ -79,8 +79,9 @@ internal sealed class SwitchToast : Form
         Invalidate();
     }
 
-    internal void ShowSwitch(string targetName, string reason, int seconds)
+    internal void ShowSwitch(string targetName, string reason, int seconds, Action? onUndoOverride = null)
     {
+        if (onUndoOverride is not null) onUndo = onUndoOverride;
         titleText = $"Switched to {targetName}";
         detailText = string.IsNullOrWhiteSpace(reason) ? "Click Undo to switch back" : reason;
         totalMs = Math.Clamp(seconds, 3, 60) * 1000;

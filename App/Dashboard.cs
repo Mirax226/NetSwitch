@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
@@ -85,13 +86,16 @@ internal sealed class Dashboard : Form
     private readonly UptimeTracker uptimeTracker;
     private readonly ProcessTrafficMonitor processTraffic = new();
     private readonly SpikeDetector spikeDetector = new();
-    private readonly Dictionary<string, GatewayCheckResult> gatewayResults = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, CaptivePortalResult> portalResults = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, GatewayCheckResult> gatewayResults = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, CaptivePortalResult> portalResults = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, int> dnsFailStreak = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> lastAutoDnsAt = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (long Rx, long Tx)> lastRecordedSession = new(StringComparer.Ordinal);
-    private ProxyHealthResult? proxyHealth;
+    private volatile ProxyHealthResult? proxyHealth;
     private SwitchToast? switchToast;
     private string? previousAdapterId;
     private string? lastAppliedLocationProfile;
+    private bool wasAllOffline;
     private DateTimeOffset lastPersistAt = DateTimeOffset.UtcNow;
     private DateTimeOffset lastAuxCheckAt = DateTimeOffset.MinValue;
     private DateTimeOffset lastCycleCompletedAt = DateTimeOffset.UtcNow;
@@ -554,7 +558,8 @@ internal sealed class Dashboard : Form
                 {
                     manualAlert = true;
                     lastManualAlert = manualId;
-                    tray.ShowBalloonTip(4500, "NetSwitch", "Windows is unable to use the selected manual connection.", ToolTipIcon.Warning);
+                    if (soak is null && !settings.QuietMode)
+                        tray.ShowBalloonTip(4500, "NetSwitch", "Windows is unable to use the selected manual connection.", ToolTipIcon.Warning);
                 }
                 if (!unhealthy) manualAlert = false;
             }
@@ -621,7 +626,7 @@ internal sealed class Dashboard : Form
                 var undoTarget = previousAdapterId;
                 switchToast ??= new SwitchToast(() => _ = UndoLastSwitch(undoTarget));
                 switchToast.ApplyTheme(palette);
-                switchToast.ShowSwitch(name, reason, settings.SwitchUndoSeconds);
+                switchToast.ShowSwitch(name, reason, settings.SwitchUndoSeconds, () => _ = UndoLastSwitch(undoTarget));
             }
             if (snapshot is not null) snapshot = snapshot with { Active = id };
             Render();
@@ -836,10 +841,11 @@ internal sealed class Dashboard : Form
             ]);
 
         // Header status pills
-        if (paused) statePill.SetState("Paused", palette.TextSecondary, palette.SurfaceAlt, pulse: false);
-        else if (routing.RecoveryPending && !armed) statePill.SetState("Recovery Pending", palette.Warning, palette.WarningSoft, pulse: true);
-        else if (armed) statePill.SetState("Switching Active", palette.Success, palette.SuccessSoft, pulse: true);
-        else statePill.SetState("Monitoring Only", palette.Accent, palette.AccentSoft, pulse: false);
+        var lang = settings.Language;
+        if (paused) statePill.SetState(Strings.T("Paused", lang), palette.TextSecondary, palette.SurfaceAlt, pulse: false);
+        else if (routing.RecoveryPending && !armed) statePill.SetState(Strings.T("Recovery Pending", lang), palette.Warning, palette.WarningSoft, pulse: true);
+        else if (armed) statePill.SetState(Strings.T("Switching Active", lang), palette.Success, palette.SuccessSoft, pulse: true);
+        else statePill.SetState(Strings.T("Monitoring Only", lang), palette.Accent, palette.AccentSoft, pulse: false);
 
         if (snapshot?.Overlay == true)
         {
@@ -862,7 +868,7 @@ internal sealed class Dashboard : Form
                 {
                     capAlert ??= (n, eval);
                     var notifyKey = $"{n.Adapter.Id}:{eval.State}";
-                    if (soak is null && capNotified.Add(notifyKey))
+                    if (soak is null && !settings.QuietMode && capNotified.Add(notifyKey))
                     {
                         var titleMsg = eval.State == DataCapState.Exceeded
                             ? $"{DisplayName(n.Adapter)} exceeded its {cap:0.#} MB session cap (speed tests paused)."
@@ -879,9 +885,14 @@ internal sealed class Dashboard : Form
 
         // Contextual Alert Banner
         var managedTested = snapshot?.Networks.Where(n => n.Adapter.Eligible && !Excluded(n.Adapter.Id) && n.Quality is not null).ToArray() ?? [];
+        var allOfflineNow = !paused && managedTested.Length > 0 && managedTested.All(n => n.Quality!.Status == Health.Offline);
+        if (allOfflineNow && !wasAllOffline && soak is null && !settings.QuietMode && settings.SoundAlertsEnabled)
+            SoundCue.PlayAlert();
+        wasAllOffline = allOfflineNow;
+
         if (routing.RecoveryPending && !armed)
             alertBanner.ShowAlert(AlertSeverity.Danger, "Saved Windows routing metrics are pending recovery from a previous session.", "Restore Now", Restore);
-        else if (!paused && managedTested.Length > 0 && managedTested.All(n => n.Quality!.Status == Health.Offline))
+        else if (allOfflineNow)
             alertBanner.ShowAlert(AlertSeverity.Danger, "All eligible physical connections are currently offline.", "Diagnostics", () => ShowDiagnostics(Selected()?.Adapter.Id));
         else if (portalMatch is not null && portalResults.TryGetValue(portalMatch.Adapter.Id, out var portalInfo))
             alertBanner.ShowAlert(AlertSeverity.Warning, $"Captive portal sign-in required on {DisplayName(portalMatch.Adapter)}.", "Open Login", () =>
@@ -949,7 +960,7 @@ internal sealed class Dashboard : Form
         restoreButton.Variant = routing.RecoveryPending && !armed ? ButtonVariant.Danger : ButtonVariant.Default;
 
         toggle.Enabled = !busy;
-        toggle.Text = paused ? "Resume" : "Pause";
+        toggle.Text = Strings.T(paused ? "Resume" : "Pause", settings.Language);
         checkNowButton.Enabled = !busy && !paused;
 
         var selected = Selected();
@@ -1762,6 +1773,43 @@ internal sealed class Dashboard : Form
                 proxyHealth = await NetworkTools.CheckProxyHealthAsync(options, true, ct).ConfigureAwait(false);
             else if (!result.Overlay)
                 proxyHealth = null;
+
+            // Smart Auto-DNS failover when HTTPS works on active adapter but DNS repeatedly times out
+            if (options.AutoDnsFailoverEnabled && armed && Program.Elevated &&
+                result.Networks.FirstOrDefault(n => n.Adapter.Id == result.Active) is { } activeItem &&
+                activeItem.Quality is { } aq)
+            {
+                var id = activeItem.Adapter.Id;
+                if (aq.Https == true && aq.Dns == false)
+                {
+                    var streak = dnsFailStreak.AddOrUpdate(id, 1, (_, c) => c + 1);
+                    var now = DateTimeOffset.UtcNow;
+                    if (streak >= 2 && (!lastAutoDnsAt.TryGetValue(id, out var lastAt) || (now - lastAt).TotalMinutes >= 5))
+                    {
+                        lastAutoDnsAt[id] = now;
+                        dnsFailStreak[id] = 0;
+                        var candidates = DnsCatalog.Presets.Where(p => p.Category == "General").ToArray();
+                        var bench = await NetworkTools.BenchmarkDnsAsync(activeItem.Adapter, candidates, options.TimeoutMs, ct).ConfigureAwait(false);
+                        if (bench.FirstOrDefault(r => r.Reachable) is { } fastest)
+                        {
+                            var (ok, msg) = NetworkTools.ApplyAdapterDns(activeItem.Adapter, fastest.Preset);
+                            if (ok && IsHandleCreated && !IsDisposed)
+                            {
+                                BeginInvoke(() =>
+                                {
+                                    status = $"Auto-DNS failover: {msg}";
+                                    Log(DisplayName(activeItem.Adapter), $"Auto-DNS → {fastest.Preset.Name} ({fastest.AvgMs:0} ms)");
+                                    DrawSummary();
+                                });
+                            }
+                        }
+                    }
+                }
+                else if (aq.Dns == true)
+                {
+                    dnsFailStreak[id] = 0;
+                }
+            }
         }
         catch { }
     }
