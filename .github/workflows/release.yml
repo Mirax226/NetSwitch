@@ -74,15 +74,14 @@ jobs:
           $zip = "artifacts/NetSwitch-$ver-win-x64.zip"
           $sums = "artifacts/SHA256SUMS.txt"
 
-          $exists = $true
-          try {
-            gh release view $tag | Out-Null
-          } catch {
-            $exists = $false
-          }
+          $ErrorActionPreference = 'Continue'
+          gh release view $tag *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = 'Stop'
 
           if ($exists) {
             gh release upload $tag $zip $sums --clobber
           } else {
             gh release create $tag $zip $sums --title "NetSwitch $tag" --generate-notes
           }
+          if ($LASTEXITCODE -ne 0) { throw "gh release command failed with exit code $LASTEXITCODE" }
