@@ -1087,10 +1087,19 @@ internal static class Program
 
                 Action<string, bool, bool> noopSave = (_, _, _) => { };
                 Action<string> noopApply = _ => { };
+                var sampleRelease = new UpdateReleaseInfo("2.4.3", "https://example.com/NetSwitch-2.4.3-win-x64.zip", null,
+                    "• Fixed UpdateDialog layout and rounded Fluent progress bar\r\n• Fixed Recovery Pending deadlock for offline/unplugged adapters",
+                    "NetSwitch-2.4.3-win-x64.zip", 46437643);
                 using var updDlg = (Form)Activator.CreateInstance(Type("UpdateDialog"), Internal, null,
-                    ["", true, true, null, true, noopSave, noopApply], null)!;
+                    ["", true, true, sampleRelease, true, noopSave, noopApply], null)!;
                 _ = updDlg.Handle;
                 if (lang == "فارسی") Require(updDlg.Text == "به‌روزرسانی NetSwitch", $"UpdateDialog not localized: {updDlg.Text}");
+                var updToggles = Descendants(updDlg).Where(c => c.GetType().Name == "ToggleSwitch").ToArray();
+                Require(updToggles.Length == 2 && Math.Abs(updToggles[0].Left - updToggles[1].Left) <= 1,
+                    $"UpdateDialog toggles are misaligned: {updToggles.Length}");
+                var notesBox = Descendants(updDlg).OfType<TextBox>().First(tb => tb.Multiline);
+                updDlg.PerformLayout();
+                Require(notesBox.Height >= 60, $"UpdateDialog release notes box is squished ({notesBox.Height}px).");
 
                 // Verify SwitchToast.ShowUpdateCountdown is non-focus-stealing and clicking Later cancels auto-install
                 var autoInstalled = false;

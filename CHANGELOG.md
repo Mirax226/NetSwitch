@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.4.3 — 2026-12-18
+
+### Software Update Dialog UI Polish & Layout Fix
+- **Fixed `UpdateDialog` Layout & Progress Card (`App/UpdateDialog.cs`)**:
+  - Increased dialog vertical budget (`720 × 650`) and enforced a `140dp` minimum height on the status/progress/release-notes card so `"Downloading update…"` and release notes are never squished or clipped.
+  - Aligned both update toggle switches (`Margin.Left = 0`), centered the URL input vertically against the `Check for Updates` button, and cleared initial glaring text selection on open.
+  - Upgraded **Quick Mirror** selectors (`Google Drive` & `GitHub`) into compact active-highlighted pill chips, and replaced the legacy Windows progress bar with a custom rounded Fluent cyan-to-accent progress bar.
+
 ## v2.4.2 — 2026-12-18
 
 ### Fix `Recovery Pending` Deadlock on Disconnected / Unplugged / Externally Changed Adapters

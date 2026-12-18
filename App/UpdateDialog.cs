@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Drawing.Drawing2D;
 using NetSwitch.Core;
 
 namespace NetSwitch;
@@ -9,13 +11,15 @@ internal sealed class UpdateDialog : Form
     private readonly Action<string> onApplyAndRestart;
     private readonly Icon? dialogIcon;
 
-    private readonly TextBox sourceBox = new() { Dock = DockStyle.Fill, BorderStyle = BorderStyle.FixedSingle };
+    private readonly TextBox sourceBox = new() { Dock = DockStyle.None, Anchor = AnchorStyles.Left | AnchorStyles.Right, BorderStyle = BorderStyle.FixedSingle };
+    private readonly RoundedButton driveMirrorBtn = new() { Text = "Google Drive", Variant = ButtonVariant.Default };
+    private readonly RoundedButton ghMirrorBtn = new() { Text = $"GitHub ({UpdateSourceParser.DefaultGitHubRepo})", Variant = ButtonVariant.Default };
     private readonly ToggleSwitch autoCheckSwitch = new();
     private readonly ToggleSwitch autoInstallSwitch = new();
     private readonly RoundedButton checkButton = new() { Text = Strings.T("Check for Updates"), Variant = ButtonVariant.Primary };
     private readonly RoundedButton localFileButton = new() { Text = Strings.T("Install from Local ZIP / EXE…"), Variant = ButtonVariant.Default };
     private readonly RoundedButton installButton = new() { Text = Strings.T("Install & Restart"), Variant = ButtonVariant.Primary, Enabled = false };
-    private readonly ProgressBar progressBar = new() { Dock = DockStyle.Fill, Minimum = 0, Maximum = 100, Style = ProgressBarStyle.Continuous, Visible = false };
+    private readonly FluentProgressBar progressBar = new() { Dock = DockStyle.Fill, Visible = false };
     private readonly Label statusLabel = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
     private readonly TextBox notesBox = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.FixedSingle };
 
@@ -51,7 +55,7 @@ internal sealed class UpdateDialog : Form
         BackColor = palette.Canvas;
         ForeColor = palette.TextPrimary;
         DoubleBuffered = true;
-        ThemePalette.FitToScreen(this, 680, 540, 580, 480);
+        ThemePalette.FitToScreen(this, 720, 650, 600, 540);
 
         sourceBox.Text = UpdateSourceParser.ResolveEffectiveSource(currentSourceUrl);
         autoCheckSwitch.Checked = autoCheckEnabled;
@@ -60,6 +64,7 @@ internal sealed class UpdateDialog : Form
         autoInstallSwitch.Text = Strings.T("Auto-download and install updates automatically");
 
         Build();
+        SyncMirrorButtons();
 
         if (precheckedRelease is not null)
         {
@@ -80,19 +85,42 @@ internal sealed class UpdateDialog : Form
         ThemePalette.ApplyTitleBar(this, palette.Dark);
     }
 
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        sourceBox.SelectionStart = 0;
+        sourceBox.SelectionLength = 0;
+        if (installButton.Enabled) installButton.Focus();
+        else checkButton.Focus();
+    }
+
+    private void SyncMirrorButtons()
+    {
+        var cur = sourceBox.Text.Trim();
+        var isDrive = cur.Length == 0
+            || string.Equals(cur, UpdateSourceParser.DefaultUpdateSourceUrl, StringComparison.OrdinalIgnoreCase)
+            || (UpdateSourceParser.TryExtractGoogleDriveFileId(cur, out var id) && id == "1kzSK30Ty5ATLH7qwJUFugQstRp4PHqQ0");
+        var isGitHub = string.Equals(cur, UpdateSourceParser.DefaultGitHubRepo, StringComparison.OrdinalIgnoreCase)
+            || cur.StartsWith("https://github.com/Mirax226/NetSwitch", StringComparison.OrdinalIgnoreCase)
+            || cur.StartsWith("https://api.github.com/repos/Mirax226/NetSwitch", StringComparison.OrdinalIgnoreCase);
+
+        driveMirrorBtn.Variant = isDrive ? ButtonVariant.Primary : ButtonVariant.Default;
+        ghMirrorBtn.Variant = isGitHub ? ButtonVariant.Primary : ButtonVariant.Default;
+    }
+
     private void Build()
     {
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(16, 14, 16, 14), ColumnCount = 1, RowCount = 5 };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new(16, 14, 16, 12), ColumnCount = 1, RowCount = 5 };
         root.ColumnStyles.Add(new(SizeType.Percent, 100));
-        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 70)));
+        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 68)));
         root.RowStyles.Add(new(SizeType.AutoSize));
         root.RowStyles.Add(new(SizeType.AutoSize));
         root.RowStyles.Add(new(SizeType.Percent, 100));
-        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 44)));
+        root.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 48)));
         Controls.Add(root);
 
         // Header
-        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new(0, 0, 0, 8) };
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new(0, 0, 0, 6) };
         header.ColumnStyles.Add(new(SizeType.Percent, 100));
         header.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 26)));
         header.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 18)));
@@ -107,13 +135,13 @@ internal sealed class UpdateDialog : Form
         root.Controls.Add(header, 0, 0);
 
         // Card 1: Online / Folder Update Source
-        var onlineCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 10) };
+        var onlineCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 8) };
         onlineCard.ApplyTheme(palette);
         var onlineTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 6, BackColor = palette.Surface };
         onlineTable.ColumnStyles.Add(new(SizeType.Percent, 100));
         onlineTable.ColumnStyles.Add(new(SizeType.AutoSize));
 
-        var h1 = new Label { Text = Strings.T("ONLINE / FOLDER UPDATE SOURCE"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 6) };
+        var h1 = new Label { Text = Strings.T("ONLINE / FOLDER UPDATE SOURCE"), UseMnemonic = false, AutoSize = true, Font = sectionFont, ForeColor = palette.Accent, Margin = new(0, 0, 0, 4) };
         onlineTable.Controls.Add(h1, 0, 0); onlineTable.SetColumnSpan(h1, 2);
 
         var lblSrc = new Label { Text = Strings.T("Update Source (GitHub owner/repo, manifest JSON URL, or folder):"), UseMnemonic = false, Dock = DockStyle.Fill, AutoEllipsis = true, Height = ThemePalette.Scale(this, 18), Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0, 0, 0, 4) };
@@ -121,32 +149,39 @@ internal sealed class UpdateDialog : Form
 
         sourceBox.BackColor = palette.SurfaceAlt;
         sourceBox.ForeColor = palette.TextPrimary;
-        sourceBox.Margin = new(0, 3, 8, 6);
+        sourceBox.Margin = new(0, 0, 8, 6);
+        sourceBox.TextChanged += (_, _) => SyncMirrorButtons();
         checkButton.ApplyTheme(palette);
         checkButton.Margin = new(0, 0, 0, 6);
         checkButton.Click += async (_, _) => await CheckOnlineAsync();
         onlineTable.Controls.Add(sourceBox, 0, 2);
         onlineTable.Controls.Add(checkButton, 1, 2);
 
-        var mirrorRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 0, 0, 6) };
-        mirrorRow.Controls.Add(new Label { Text = Strings.T("Quick Mirror:"), AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0, 8, 6, 0) });
-        var driveMirrorBtn = new RoundedButton { Text = "Google Drive", Variant = ButtonVariant.Ghost, Margin = new(0, 0, 6, 0) };
-        driveMirrorBtn.ApplyTheme(palette);
-        driveMirrorBtn.Click += (_, _) => { sourceBox.Text = UpdateSourceParser.DefaultUpdateSourceUrl; SavePrefs(); };
-        var ghMirrorBtn = new RoundedButton { Text = $"GitHub ({UpdateSourceParser.DefaultGitHubRepo})", Variant = ButtonVariant.Ghost, Margin = new(0) };
-        ghMirrorBtn.ApplyTheme(palette);
-        ghMirrorBtn.Click += (_, _) => { sourceBox.Text = UpdateSourceParser.DefaultGitHubRepo; SavePrefs(); };
+        var mirrorRow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true, BackColor = palette.Surface, Margin = new(0, 0, 0, 4) };
+        mirrorRow.Controls.Add(new Label { Text = Strings.T("Quick Mirror:"), AutoSize = true, Font = descFont, ForeColor = palette.TextSecondary, Margin = new(0, 6, 8, 0) });
+        var chipMinH = ThemePalette.Scale(this, 28);
+        var chipPad = new Padding(ThemePalette.Scale(this, 10), ThemePalette.Scale(this, 2), ThemePalette.Scale(this, 10), ThemePalette.Scale(this, 2));
+        foreach (var chip in new[] { driveMirrorBtn, ghMirrorBtn })
+        {
+            chip.ApplyTheme(palette);
+            chip.MinimumSize = new Size(0, chipMinH);
+            chip.Padding = chipPad;
+            chip.Margin = new(0, 0, 6, 2);
+        }
+        driveMirrorBtn.Click += (_, _) => { sourceBox.Text = UpdateSourceParser.DefaultUpdateSourceUrl; SyncMirrorButtons(); SavePrefs(); };
+        ghMirrorBtn.Click += (_, _) => { sourceBox.Text = UpdateSourceParser.DefaultGitHubRepo; SyncMirrorButtons(); SavePrefs(); };
         mirrorRow.Controls.AddRange([driveMirrorBtn, ghMirrorBtn]);
         onlineTable.Controls.Add(mirrorRow, 0, 3); onlineTable.SetColumnSpan(mirrorRow, 2);
 
         autoCheckSwitch.ApplyTheme(palette);
         autoCheckSwitch.Dock = DockStyle.Top;
+        autoCheckSwitch.Margin = new(0, 4, 0, 2);
         autoCheckSwitch.CheckedChanged += (_, _) => SavePrefs();
         onlineTable.Controls.Add(autoCheckSwitch, 0, 4); onlineTable.SetColumnSpan(autoCheckSwitch, 2);
 
         autoInstallSwitch.ApplyTheme(palette);
         autoInstallSwitch.Dock = DockStyle.Top;
-        autoInstallSwitch.Margin = new(0, 4, 0, 0);
+        autoInstallSwitch.Margin = new(0, 2, 0, 0);
         autoInstallSwitch.CheckedChanged += (_, _) => SavePrefs();
         onlineTable.Controls.Add(autoInstallSwitch, 0, 5); onlineTable.SetColumnSpan(autoInstallSwitch, 2);
 
@@ -154,7 +189,7 @@ internal sealed class UpdateDialog : Form
         root.Controls.Add(onlineCard, 0, 1);
 
         // Card 2: Offline / Local Package Update
-        var localCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 10) };
+        var localCard = new CardPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 8) };
         localCard.ApplyTheme(palette);
         var localTable = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 2, BackColor = palette.Surface };
         localTable.ColumnStyles.Add(new(SizeType.Percent, 100));
@@ -169,12 +204,12 @@ internal sealed class UpdateDialog : Form
         root.Controls.Add(localCard, 0, 2);
 
         // Card 3: Status, Progress & Release Notes
-        var statusCard = new CardPanel { Dock = DockStyle.Fill, Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 8) };
+        var statusCard = new CardPanel { Dock = DockStyle.Fill, MinimumSize = new Size(0, ThemePalette.Scale(this, 140)), Padding = new(14, 10, 14, 10), Margin = new(0, 0, 0, 8) };
         statusCard.ApplyTheme(palette);
         var statusTable = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = palette.Surface };
         statusTable.ColumnStyles.Add(new(SizeType.Percent, 100));
-        statusTable.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 24)));
-        statusTable.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 14)));
+        statusTable.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 26)));
+        statusTable.RowStyles.Add(new(SizeType.Absolute, ThemePalette.Scale(this, 16)));
         statusTable.RowStyles.Add(new(SizeType.Percent, 100));
 
         statusLabel.Font = boldFont;
@@ -183,12 +218,14 @@ internal sealed class UpdateDialog : Form
         statusLabel.Margin = new(0, 0, 0, 4);
         statusTable.Controls.Add(statusLabel, 0, 0);
 
-        progressBar.Margin = new(0, 2, 0, 6);
+        progressBar.ApplyTheme(palette);
+        progressBar.Margin = new(0, 2, 0, 4);
         statusTable.Controls.Add(progressBar, 0, 1);
 
         notesBox.BackColor = palette.SurfaceAlt;
         notesBox.ForeColor = palette.TextPrimary;
         notesBox.Font = descFont;
+        notesBox.Margin = new(0, 4, 0, 0);
         statusTable.Controls.Add(notesBox, 0, 2);
         statusCard.Controls.Add(statusTable);
         root.Controls.Add(statusCard, 0, 3);
@@ -358,5 +395,59 @@ internal sealed class UpdateDialog : Form
             boldFont.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    private sealed class FluentProgressBar : Control
+    {
+        private ThemePalette palette = ThemePalette.DarkTheme;
+        private int progressValue;
+
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        internal int Value
+        {
+            get => progressValue;
+            set
+            {
+                var clamped = Math.Clamp(value, 0, 100);
+                if (progressValue == clamped) return;
+                progressValue = clamped;
+                Invalidate();
+            }
+        }
+
+        internal FluentProgressBar()
+        {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        internal void ApplyTheme(ThemePalette theme) { palette = theme; Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.Clear(Parent?.BackColor ?? palette.Surface);
+
+            var barH = Math.Clamp(ThemePalette.Scale(this, 8), 6, Math.Max(6, Height - 2));
+            var y = (Height - barH) / 2;
+            var trackRect = new Rectangle(0, y, Math.Max(10, Width - 1), barH);
+            using var trackPath = UiDraw.RoundedRect(trackRect, barH / 2);
+            using (var trackBrush = new SolidBrush(palette.SurfaceAlt))
+                g.FillPath(trackBrush, trackPath);
+            using (var borderPen = new Pen(palette.Border, 1f))
+                g.DrawPath(borderPen, trackPath);
+
+            if (progressValue > 0)
+            {
+                var fillW = Math.Max(barH, (int)Math.Round(trackRect.Width * progressValue / 100.0));
+                var fillRect = new Rectangle(trackRect.X, trackRect.Y, Math.Min(trackRect.Width, fillW), barH);
+                using var fillPath = UiDraw.RoundedRect(fillRect, barH / 2);
+                var startColor = palette.Dark ? Color.FromArgb(56, 189, 248) : palette.AccentLight;
+                using var grad = new LinearGradientBrush(fillRect, startColor, palette.Accent, LinearGradientMode.Horizontal);
+                g.FillPath(grad, fillPath);
+            }
+        }
     }
 }
