@@ -669,6 +669,53 @@ internal static class AdditionalCases
             var c3 = UpdateSourceParser.ResolveCandidateSources("https://example.com/manifest.json");
             Require(c3.Count == 1 && c3[0] == "https://example.com/manifest.json");
         });
+        yield return ("Restore recovers offline interface metrics via ReadInterface when default route disappears", () => WithFolder(path =>
+        {
+            var table = new RouteMemory([
+                new(new("eth", 2, "192.168.1.1"), 0, 25, true),
+                new(new("wifi", 2, "192.168.0.1"), 0, 35, true)
+            ]);
+            new RouteTransaction(table, path).Switch("eth", ["eth", "wifi"], [2], () => table.InterfaceWinner(2) == "eth");
+            // Simulate Wi-Fi going offline: its default route disappears, but its Windows interface still exists
+            table.DropRoutesKeepInterface("wifi");
+            var tx = new RouteTransaction(table, path);
+            tx.Restore();
+            Require(!tx.RecoveryPending);
+            var wifiIf = table.ReadInterface(new("wifi", 2));
+            Require(wifiIf is { Automatic: true });
+            Require(table.Read().Single(r => r.Key.AdapterId == "eth").AutomaticMetric);
+        }));
+        yield return ("Restore clears journal cleanly when an unplugged USB adapter disappears completely", () => WithFolder(path =>
+        {
+            var table = new RouteMemory([
+                new(new("eth", 2, "192.168.1.1"), 0, 25, true),
+                new(new("usb", 2, "10.0.0.1"), 0, 15, true)
+            ]);
+            new RouteTransaction(table, path).Switch("eth", ["eth", "usb"], [2], () => table.InterfaceWinner(2) == "eth");
+            // Simulate USB phone physically unplugged (both route and interface gone)
+            table.RemoveAdapter("usb");
+            var tx = new RouteTransaction(table, path);
+            tx.Restore();
+            Require(!tx.RecoveryPending);
+            Require(table.Read().Single(r => r.Key.AdapterId == "eth").AutomaticMetric);
+        }));
+        yield return ("RestoreBestEffort restores unchanged metrics, preserves external metrics, and clears journal", () => WithFolder(path =>
+        {
+            var table = Sample();
+            var rowA = table.Read().First(item => item.Key.AdapterId == "a" && item.Key.Family == 2);
+            var rowB = table.Read().First(item => item.Key.AdapterId == "b" && item.Key.Family == 2);
+            Switch(table, path, "b");
+            // Simulate an external tool changing 'b' route metric (which is in the journal) to 300
+            table.Set("b", 2, 300);
+            var tx = new RouteTransaction(table, path);
+            Reject<InvalidOperationException>(tx.Restore);
+            Require(tx.RecoveryPending);
+            var summary = tx.RestoreBestEffort();
+            Require(!tx.RecoveryPending);
+            Require(summary.SkippedExternal >= 1);
+            Require(table.Read().Single(item => item.Key == rowB.Key).Metric == 300);
+            Require(table.Read().Single(item => item.Key == rowA.Key).InterfaceMetric == rowA.InterfaceMetric);
+        }));
     }
 
     private static void Switch(RouteMemory table, string path, string target) =>
@@ -709,9 +756,16 @@ internal static class AdditionalCases
     private sealed class RouteMemory(IEnumerable<DefaultRoute> basis) : IRouteStore
     {
         private readonly Dictionary<RouteKey, DefaultRoute> routes = basis.ToDictionary(item => item.Key);
+        private readonly Dictionary<InterfaceKey, InterfaceMetricState> offlineInterfaces = [];
         internal int Writes { get; private set; }
         internal int FailOnWrite { get; set; }
         public IReadOnlyList<DefaultRoute> Read() => routes.Values.ToArray();
+        public InterfaceMetricState? ReadInterface(InterfaceKey key)
+        {
+            var sample = routes.Values.FirstOrDefault(r => r.Key.AdapterId == key.AdapterId && r.Key.Family == key.Family);
+            if (sample is not null) return new InterfaceMetricState(sample.InterfaceMetric, sample.AutomaticMetric);
+            return offlineInterfaces.TryGetValue(key, out var state) ? state : null;
+        }
         public void Replace(RouteChange change)
         {
             Writes++;
@@ -725,7 +779,14 @@ internal static class AdditionalCases
             Writes++;
             if (Writes == FailOnWrite) throw new IOException("Synthetic interface write rejected");
             var keys = routes.Keys.Where(key => key.AdapterId == change.Key.AdapterId && key.Family == change.Key.Family).ToArray();
-            if (keys.Length == 0) throw new InvalidOperationException("Missing interface");
+            if (keys.Length == 0)
+            {
+                if (!offlineInterfaces.TryGetValue(change.Key, out var cur)) throw new InvalidOperationException("Missing interface");
+                var matchesOff = change.Before.Automatic ? cur.Automatic : !cur.Automatic && cur.Metric == change.Before.Metric;
+                if (!matchesOff) throw new InvalidOperationException("Concurrent interface metric change");
+                offlineInterfaces[change.Key] = change.After;
+                return;
+            }
             foreach (var key in keys)
             {
                 var route = routes[key];
@@ -734,6 +795,22 @@ internal static class AdditionalCases
                 var newMetric = change.After.Automatic ? change.After.Metric : change.After.Metric;
                 routes[key] = route with { InterfaceMetric = newMetric, AutomaticMetric = change.After.Automatic };
             }
+        }
+        internal void DropRoutesKeepInterface(string adapterId)
+        {
+            foreach (var route in routes.Values.Where(r => r.Key.AdapterId == adapterId).ToArray())
+            {
+                offlineInterfaces[new InterfaceKey(route.Key.AdapterId, route.Key.Family)] =
+                    new InterfaceMetricState(route.InterfaceMetric, route.AutomaticMetric);
+                routes.Remove(route.Key);
+            }
+        }
+        internal void RemoveAdapter(string adapterId)
+        {
+            foreach (var key in routes.Keys.Where(k => k.AdapterId == adapterId).ToArray())
+                routes.Remove(key);
+            foreach (var key in offlineInterfaces.Keys.Where(k => k.AdapterId == adapterId).ToArray())
+                offlineInterfaces.Remove(key);
         }
         internal void Set(string adapter, int family, uint metric)
         {

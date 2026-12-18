@@ -12,9 +12,12 @@ public sealed record RouteJournal(
     List<InterfaceChange>? OriginalInterfaces = null,
     List<InterfaceChange>? PendingInterfaces = null);
 
+public sealed record RestoreResult(int RestoredRoutes, int RestoredInterfaces, int SkippedMissing, int SkippedExternal);
+
 public interface IRouteStore
 {
     IReadOnlyList<DefaultRoute> Read();
+    InterfaceMetricState? ReadInterface(InterfaceKey key) => null;
     void Replace(RouteChange change);
     void ReplaceInterface(InterfaceChange change);
 }
@@ -133,7 +136,7 @@ public sealed class RouteTransaction(IRouteStore store, string path)
         }
         catch
         {
-            Revert(changes.AsEnumerable().Reverse(), interfaceChanges.AsEnumerable().Reverse());
+            Revert(changes.AsEnumerable().Reverse(), interfaceChanges.AsEnumerable().Reverse(), allowExternalConflicts: false);
             Persist(new(existing.Original, null, existingInterfaces, null));
             throw;
         }
@@ -153,54 +156,107 @@ public sealed class RouteTransaction(IRouteStore store, string path)
         }
     }
 
-    public void Restore()
+    public void Restore() => RestoreCore(allowExternalConflicts: false);
+
+    public RestoreResult RestoreBestEffort() => RestoreCore(allowExternalConflicts: true);
+
+    private RestoreResult RestoreCore(bool allowExternalConflicts)
     {
         var journal = JsonFile.Read<RouteJournal>(path);
-        if (journal is null) return;
+        if (journal is null) return new RestoreResult(0, 0, 0, 0);
+        int rr = 0, ri = 0, sm = 0, se = 0;
+
         if (journal.Pending is not null || journal.PendingInterfaces is not null)
         {
-            Revert((journal.Pending ?? []).AsEnumerable().Reverse(),
-                (journal.PendingInterfaces ?? []).AsEnumerable().Reverse());
+            var r1 = Revert((journal.Pending ?? []).AsEnumerable().Reverse(),
+                (journal.PendingInterfaces ?? []).AsEnumerable().Reverse(),
+                allowExternalConflicts);
+            rr += r1.RestoredRoutes; ri += r1.RestoredInterfaces; sm += r1.SkippedMissing; se += r1.SkippedExternal;
             journal = journal with { Pending = null, PendingInterfaces = null };
             Persist(journal);
         }
-        Revert(journal.Original.AsEnumerable().Reverse(),
-            (journal.OriginalInterfaces ?? []).AsEnumerable().Reverse());
+
+        var r2 = Revert(journal.Original.AsEnumerable().Reverse(),
+            (journal.OriginalInterfaces ?? []).AsEnumerable().Reverse(),
+            allowExternalConflicts);
+        rr += r2.RestoredRoutes; ri += r2.RestoredInterfaces; sm += r2.SkippedMissing; se += r2.SkippedExternal;
         File.Delete(path);
+        return new RestoreResult(rr, ri, sm, se);
     }
 
-    private void Revert(IEnumerable<RouteChange> changes, IEnumerable<InterfaceChange> interfaceChanges)
+    private RestoreResult Revert(
+        IEnumerable<RouteChange> changes,
+        IEnumerable<InterfaceChange> interfaceChanges,
+        bool allowExternalConflicts)
     {
         var routeList = changes.ToArray();
         var ifaceList = interfaceChanges.ToArray();
         var currentRoutes = store.Read();
         var currentMap = ToRouteMap(currentRoutes);
-        var unresolved = 0;
+        var attemptedRoutes = new List<RouteChange>();
+        var attemptedIfaces = new List<InterfaceChange>();
+        var skippedMissing = 0;
+        var skippedExternal = 0;
 
         foreach (var change in routeList)
         {
-            if (!currentMap.TryGetValue(change.Key, out var metric)) { unresolved++; continue; }
+            if (!currentMap.TryGetValue(change.Key, out var metric))
+            {
+                // Transient default route disappeared (Wi-Fi disconnected, USB unplugged, or DHCP gateway changed).
+                skippedMissing++;
+                continue;
+            }
             if (metric == change.Before) continue;
-            if (metric != change.After) { unresolved++; continue; }
+            if (metric != change.After)
+            {
+                skippedExternal++;
+                continue;
+            }
             store.Replace(new(change.Key, change.After, change.Before));
+            attemptedRoutes.Add(change);
         }
 
         foreach (var change in ifaceList)
         {
-            var sample = currentRoutes.FirstOrDefault(row => row.Key.AdapterId == change.Key.AdapterId && row.Key.Family == change.Key.Family);
-            if (sample is null) { unresolved++; continue; }
-            var currentState = new InterfaceMetricState(sample.InterfaceMetric, sample.AutomaticMetric);
+            var currentState = ReadCurrentInterfaceState(currentRoutes, change.Key);
+            if (currentState is null)
+            {
+                // Adapter was physically unplugged/removed from Windows.
+                skippedMissing++;
+                continue;
+            }
             if (MatchesInterface(currentState, change.Before)) continue;
-            if (!MatchesInterface(currentState, change.After)) { unresolved++; continue; }
+            if (!MatchesInterface(currentState, change.After))
+            {
+                skippedExternal++;
+                continue;
+            }
             store.ReplaceInterface(new(change.Key, currentState, change.Before));
+            attemptedIfaces.Add(change);
         }
 
         var restoredRoutes = store.Read();
         var restoredMap = ToRouteMap(restoredRoutes);
-        if (unresolved != 0 ||
-            routeList.Any(change => !restoredMap.TryGetValue(change.Key, out var metric) || metric != change.Before) ||
-            ifaceList.Any(change => !ConfirmInterface(restoredRoutes, change.Key, change.Before)))
-            throw new InvalidOperationException("Some saved routes or interface metrics are missing or changed externally. Recovery is retained.");
+        var failedConfirm = attemptedRoutes.Any(change => !restoredMap.TryGetValue(change.Key, out var metric) || metric != change.Before)
+            || attemptedIfaces.Any(change => !ConfirmInterfaceWithFallback(restoredRoutes, change.Key, change.Before));
+
+        if (failedConfirm || (!allowExternalConflicts && skippedExternal > 0))
+            throw new InvalidOperationException("Some saved routes or interface metrics were changed externally. Recovery is retained.");
+
+        return new RestoreResult(attemptedRoutes.Count, attemptedIfaces.Count, skippedMissing, skippedExternal);
+    }
+
+    private InterfaceMetricState? ReadCurrentInterfaceState(IReadOnlyList<DefaultRoute> routes, InterfaceKey key)
+    {
+        var sample = routes.FirstOrDefault(row => row.Key.AdapterId == key.AdapterId && row.Key.Family == key.Family);
+        if (sample is not null) return new InterfaceMetricState(sample.InterfaceMetric, sample.AutomaticMetric);
+        return store.ReadInterface(key);
+    }
+
+    private bool ConfirmInterfaceWithFallback(IReadOnlyList<DefaultRoute> routes, InterfaceKey key, InterfaceMetricState expected)
+    {
+        var current = ReadCurrentInterfaceState(routes, key);
+        return current is not null && MatchesInterface(current, expected);
     }
 
     private void Persist(RouteJournal journal)

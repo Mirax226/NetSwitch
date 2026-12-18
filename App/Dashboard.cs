@@ -1688,7 +1688,7 @@ internal sealed class Dashboard : Form
     {
         if (busy || soak is not null) return;
         if (!Program.Elevated) { Elevate("--arm"); return; }
-        if (routing.RecoveryPending && !TryRestore()) return;
+        if (routing.RecoveryPending && !TryRestore(interactive: true)) return;
         armed = true;
         status = "";
         RebuildTraySwitchMenu();
@@ -1700,17 +1700,44 @@ internal sealed class Dashboard : Form
     {
         if (busy || soak is not null) return;
         if (routing.RecoveryPending && !Program.Elevated) { Elevate("--restore"); return; }
-        TryRestore();
+        TryRestore(interactive: true);
     }
 
-    private bool TryRestore()
+    private bool TryRestore(bool interactive = false)
     {
         armed = false;
+        var lang = settings.Language;
         try
         {
             routing.Restore();
-            status = Strings.T("Windows routing settings restored. Switching is disabled.", settings.Language);
+            status = Strings.T("Windows routing settings restored. Switching is disabled.", lang);
             return true;
+        }
+        catch (InvalidOperationException error) when (interactive)
+        {
+            var answer = MessageBox.Show(
+                this,
+                Strings.T("Some saved Windows routes or interface metrics were modified externally.\nNetSwitch has already restored all unchanged entries.\n\nKeep the external network settings and clear the pending recovery state?", lang),
+                Strings.T("Recovery Pending", lang),
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning);
+            if (answer == DialogResult.Yes)
+            {
+                try
+                {
+                    var summary = routing.RestoreBestEffort();
+                    status = Strings.FL("Recovery cleared (restored {0} metrics; kept {1} external changes).", lang,
+                        summary.RestoredRoutes + summary.RestoredInterfaces, summary.SkippedExternal);
+                    return true;
+                }
+                catch (Exception bestEffortErr)
+                {
+                    status = $"Recovery still pending. {bestEffortErr.Message}";
+                    return false;
+                }
+            }
+            status = $"Recovery still pending. {error.Message}";
+            return false;
         }
         catch (Exception error)
         {

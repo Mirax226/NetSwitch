@@ -25,10 +25,10 @@ try {
             $guid = [guid]$Change.Key.AdapterId
             $gateway = [Net.IPAddress]::Parse($Change.Key.Gateway)
             $interfaces = @(Get-NetAdapter -IncludeHidden | Where-Object { [guid]$_.InterfaceGuid -eq $guid })
-            if ($interfaces.Count -ne 1) { throw 'A saved network adapter is unavailable.' }
-            $routes = @(Get-NetRoute -PolicyStore ActiveStore -DestinationPrefix $family -InterfaceIndex $interfaces[0].ifIndex |
+            if ($interfaces.Count -ne 1) { return $null }
+            $routes = @(Get-NetRoute -PolicyStore ActiveStore -DestinationPrefix $family -InterfaceIndex $interfaces[0].ifIndex -ErrorAction SilentlyContinue |
                 Where-Object { [Net.IPAddress]::Parse($_.NextHop).Equals($gateway) })
-            if ($routes.Count -ne 1) { throw 'A saved default route is missing or ambiguous.' }
+            if ($routes.Count -ne 1) { return $null }
             $routes[0]
         }
         function Restore-Phase($Changes) {
@@ -38,6 +38,10 @@ try {
             foreach ($change in $items) {
                 try {
                     $route = Find-SavedRoute $change
+                    if ($null -eq $route) {
+                        Write-Host "Skipped gone/offline default route ($($change.Key.AdapterId) -> $($change.Key.Gateway))."
+                        continue
+                    }
                     $before = [uint32]$change.Before
                     $after = [uint32]$change.After
                     if ($route.RouteMetric -eq $before) { continue }
@@ -58,7 +62,10 @@ try {
                     $family = switch ([int]$change.Key.Family) { 2 { 'IPv4' } 23 { 'IPv6' } default { throw 'Invalid saved interface family.' } }
                     $guid = [guid]$change.Key.AdapterId
                     $adapters = @(Get-NetAdapter -IncludeHidden | Where-Object { [guid]$_.InterfaceGuid -eq $guid })
-                    if ($adapters.Count -ne 1) { throw 'A saved network adapter is unavailable.' }
+                    if ($adapters.Count -ne 1) {
+                        Write-Host "Skipped unplugged/missing network adapter ($guid)."
+                        continue
+                    }
                     $idx = $adapters[0].ifIndex
                     $iface = Get-NetIPInterface -PolicyStore ActiveStore -AddressFamily $family -InterfaceIndex $idx
                     $beforeAuto = [bool]$change.Before.Automatic

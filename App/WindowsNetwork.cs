@@ -116,6 +116,20 @@ internal sealed class WindowsNetwork : IRouteStore
         return dedup.Values.ToArray();
     }
 
+    public InterfaceMetricState? ReadInterface(InterfaceKey key)
+    {
+        const uint ErrorNotFound = 1168;
+        if (!Guid.TryParse(key.AdapterId, out var guid)) return null;
+        var luidCode = ConvertInterfaceGuidToLuid(ref guid, out var luid);
+        if (luidCode == ErrorNotFound) return null;
+        Check(luidCode);
+        var entry = new IpInterface { Family = (ushort)key.Family, Luid = luid };
+        var ifaceCode = GetIpInterfaceEntry(ref entry);
+        if (ifaceCode == ErrorNotFound) return null;
+        Check(ifaceCode);
+        return new InterfaceMetricState(entry.Metric, entry.UseAutomaticMetric != 0);
+    }
+
     public void Replace(RouteChange change)
     {
         if (!Guid.TryParse(change.Key.AdapterId, out var guid)) throw new InvalidDataException("Invalid route interface.");

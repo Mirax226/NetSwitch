@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.4.2 — 2026-12-18
+
+### Fix `Recovery Pending` Deadlock on Disconnected / Unplugged / Externally Changed Adapters
+- **Offline Interface Restoration (`Core/Routing.cs`, `App/WindowsNetwork.cs`)**:
+  - Added `IRouteStore.ReadInterface` backed by Windows `GetIpInterfaceEntry` so offline Wi-Fi or USB adapters that still exist in Windows cleanly restore their original `InterfaceMetric` / `AutomaticMetric` even when their default route has disappeared.
+  - Transient default routes or physically unplugged USB adapters that no longer exist in Windows no longer block `Restore` or trap NetSwitch in `Recovery Pending`.
+- **Interactive External-Change Escape Hatch (`Core/Routing.cs`, `App/Dashboard.cs`, `Restore-Network.ps1`)**:
+  - Added `RouteTransaction.RestoreBestEffort()` and an interactive localized confirmation dialog when clicking **Restore** or **Enable Switching** after an external tool modifies a live route metric — restoring all unchanged entries, preserving the external setting, and clearing `Recovery Pending` cleanly without deadlocking.
+
 ## v2.4.1 — 2026-12-17
 
 ### Dual-Source Automatic Updates (GitHub Releases + Google Drive) & Public GitHub Repository
