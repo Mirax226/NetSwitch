@@ -29,7 +29,7 @@ function Invoke-GDrive {
         }
         $text = ($out | Out-String).Trim()
         if ($code -eq 0) { return $text }
-        if ($text -match "RATE_LIMIT_EXCEEDED|Quota exceeded|403|429" -and $attempt -lt 5) {
+        if ($text -match "RATE_LIMIT_EXCEEDED|Quota exceeded|403|429|500|502|503|504|connection reset|EOF" -and $attempt -lt 5) {
             Write-Host "  [gdrive] transient rate limit (attempt $attempt/5), waiting 15s..." -ForegroundColor Yellow
             Start-Sleep -Seconds 15
             continue
