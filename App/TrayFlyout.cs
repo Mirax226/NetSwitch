@@ -305,21 +305,23 @@ internal sealed class TrayFlyout : Form
         heroMetrics.Text = Strings.F("Score {0}  •  {1}  •  {2}", scoreStr, latStr, trafficStr);
         miniSparkline.SetSamples(active is null ? "" : displayName(active.Adapter), active?.LatencyHistory ?? []);
 
-        var rows = snap?.Networks.Select(n =>
-        {
-            var hKey = isExcluded(n.Adapter.Id) ? "Excluded" : isPaused ? "Paused" : !n.Adapter.Up ? "Offline" : n.Quality?.Status.ToString() ?? "Unknown";
-            return new ConnectionListControl.Item(
-                n.Adapter.Id,
-                displayName(n.Adapter),
-                n.Adapter.Kind,
-                Strings.T(n.Adapter.Kind),
-                n.Adapter.Id == snap.Active,
-                n.Adapter.Eligible && !isExcluded(n.Adapter.Id),
-                hKey,
-                Strings.T(hKey),
-                isPaused ? null : n.Quality?.State.Score,
-                isPaused ? null : n.Quality?.Latency);
-        }).ToArray() ?? [];
+        var rows = snap?.Networks
+            .Where(n => n.Adapter.Up || n.Adapter.Id == snap.Active)
+            .Select(n =>
+            {
+                var hKey = isExcluded(n.Adapter.Id) ? "Excluded" : isPaused ? "Paused" : !n.Adapter.Up ? "Offline" : n.Quality?.Status.ToString() ?? "Unknown";
+                return new ConnectionListControl.Item(
+                    n.Adapter.Id,
+                    displayName(n.Adapter),
+                    n.Adapter.Kind,
+                    Strings.T(n.Adapter.Kind),
+                    n.Adapter.Id == snap.Active,
+                    n.Adapter.Eligible && !isExcluded(n.Adapter.Id),
+                    hKey,
+                    Strings.T(hKey),
+                    isPaused ? null : n.Quality?.State.Score,
+                    isPaused ? null : n.Quality?.Latency);
+            }).ToArray() ?? [];
         connectionList.SetItems(rows, isArmed && !isPaused);
     }
 

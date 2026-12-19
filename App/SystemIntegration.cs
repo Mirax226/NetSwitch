@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using System.Media;
 using System.Runtime.InteropServices;
+using System.Security;
+using System.Security.Principal;
+using System.Text;
 using NetSwitch.Core;
 
 namespace NetSwitch;
@@ -15,13 +18,75 @@ internal static class StartupTaskManager
         return ok;
     }
 
+    internal static string BuildTaskXml(string exePath, string? userSid = null)
+    {
+        var sid = string.IsNullOrWhiteSpace(userSid)
+            ? (WindowsIdentity.GetCurrent().User?.Value ?? "")
+            : userSid.Trim();
+        var userElement = string.IsNullOrWhiteSpace(sid)
+            ? ""
+            : $"<UserId>{SecurityElement.Escape(sid)}</UserId>";
+        var workDir = Path.GetDirectoryName(exePath) ?? "";
+        var workDirElement = string.IsNullOrWhiteSpace(workDir)
+            ? ""
+            : $"<WorkingDirectory>{SecurityElement.Escape(workDir)}</WorkingDirectory>";
+
+        return $"""
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <Delay>PT5S</Delay>
+      {userElement}
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      {userElement}
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>false</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{SecurityElement.Escape(exePath)}</Command>
+      <Arguments>--tray --arm</Arguments>
+      {workDirElement}
+    </Exec>
+  </Actions>
+</Task>
+""";
+    }
+
     internal static (bool Ok, string Message) InstallElevatedTask(string exePath)
     {
         if (!Program.Elevated)
             return (false, "Enable Switching (Administrator access) once to install the no-UAC startup task.");
-        var args = $"/Create /TN \"{TaskName}\" /TR \"\\\"{exePath}\\\" --tray --arm\" /SC ONLOGON /RL HIGHEST /F";
-        var (ok, output) = NetworkTools.RunProcess("schtasks", args, 6000);
-        return ok ? (true, "Installed seamless Administrator startup task (no UAC prompt on login).") : (false, output);
+        var xmlPath = Path.Combine(Path.GetTempPath(), $"netswitch-task-{Guid.NewGuid():N}.xml");
+        try
+        {
+            File.WriteAllText(xmlPath, BuildTaskXml(exePath), Encoding.Unicode);
+            var (ok, output) = NetworkTools.RunProcess("schtasks", $"/Create /TN \"{TaskName}\" /XML \"{xmlPath}\" /F", 6000);
+            return ok ? (true, "Installed seamless Administrator startup task (no UAC prompt on login).") : (false, output);
+        }
+        finally
+        {
+            try { if (File.Exists(xmlPath)) File.Delete(xmlPath); } catch { }
+        }
     }
 
     internal static (bool Ok, string Message) RemoveElevatedTask()

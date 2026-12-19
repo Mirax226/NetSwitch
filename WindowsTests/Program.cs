@@ -1060,6 +1060,43 @@ internal static class Program
             var script = (string)updaterType.GetMethod("BuildApplyScript", Internal)!.Invoke(null, [12345, stagedExe, @"C:\Apps\NetSwitch.exe", "--handoff --arm"])!;
             Require(script.Contains("$pidToWait = 12345") && script.Contains(".bak") && script.Contains("--handoff --arm"),
                 "Generated update apply script is missing expected safety steps.");
+
+            // 2b. Real loopback HTTP E2E test of AppUpdater.StageFromReleaseAsync (verifies download.zip is never self-deleted)
+            var zipBytes = File.ReadAllBytes(zipPath);
+            var zipHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(zipBytes));
+            using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            var serverTask = Task.Run(async () =>
+            {
+                using var client = await listener.AcceptTcpClientAsync();
+                using var stream = client.GetStream();
+                var reqBuf = new byte[1024];
+                _ = await stream.ReadAsync(reqBuf);
+                var header = System.Text.Encoding.ASCII.GetBytes(
+                    $"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {zipBytes.Length}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(header);
+                await stream.WriteAsync(zipBytes);
+                await stream.FlushAsync();
+            });
+            var relInfo = new UpdateReleaseInfo("2.9.0", $"http://127.0.0.1:{port}/NetSwitch-2.9.0-win-x64.zip", zipHash, null, "NetSwitch-2.9.0-win-x64.zip", zipBytes.Length);
+            var stageReleaseMethod = updaterType.GetMethod("StageFromReleaseAsync", Internal)!;
+            var releaseTask = (Task)stageReleaseMethod.Invoke(null, [relInfo, null, CancellationToken.None])!;
+            releaseTask.GetAwaiter().GetResult();
+            serverTask.GetAwaiter().GetResult();
+            var stagedRemote = releaseTask.GetType().GetProperty("Result")!.GetValue(releaseTask)!;
+            var remoteExe = (string)stagedRemote.GetType().GetProperty("StagedExePath")!.GetValue(stagedRemote)!;
+            Require(File.Exists(remoteExe), "StageFromReleaseAsync failed to stage downloaded ZIP.");
+
+            // 2c. Verify StartupTaskManager.BuildTaskXml allows battery & unlimited runtime
+            var taskXml = (string)Type("StartupTaskManager").GetMethod("BuildTaskXml", Internal)!
+                .Invoke(null, [@"D:\Mi\NetSwitch 2.4\NetSwitch.exe", "S-1-5-21-123"])!;
+            Require(taskXml.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>", StringComparison.Ordinal)
+                && taskXml.Contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>", StringComparison.Ordinal)
+                && taskXml.Contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>", StringComparison.Ordinal)
+                && taskXml.Contains("<RunLevel>HighestAvailable</RunLevel>", StringComparison.Ordinal)
+                && taskXml.Contains("<Arguments>--tray --arm</Arguments>", StringComparison.Ordinal),
+                "StartupTaskManager XML is missing battery/runtime/elevation settings.");
         }
         finally
         {

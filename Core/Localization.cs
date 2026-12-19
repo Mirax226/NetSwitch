@@ -486,6 +486,8 @@ public static class Strings
         ["Quick Mirror:"] = "منبع سریع:",
         ["Some saved Windows routes or interface metrics were modified externally.\nNetSwitch has already restored all unchanged entries.\n\nKeep the external network settings and clear the pending recovery state?"] = "برخی مسیرها یا متریک‌های شبکه ویندوز به‌صورت خارجی تغییر کرده‌اند.\nNetSwitch همه موارد دست‌نخورده را بازیابی کرده است.\n\nتنظیمات خارجی شبکه حفظ شود و وضعیت «نیاز به بازیابی» پاک شود؟",
         ["Recovery cleared (restored {0} metrics; kept {1} external changes)."] = "بازیابی پاک‌سازی شد ({0} متریک بازیابی و {1} تغییر خارجی حفظ شد).",
+        ["No connected network adapters detected."] = "هیچ اتصال شبکه‌ای به کامپیوتر وصل نیست.",
+        ["Standard startup enabled; click Enable Switching once to upgrade to no-UAC Administrator startup."] = "اجرای خودکار استاندارد فعال شد؛ برای ارتقا به اجرای ادمین بدون UAC یک‌بار «فعال‌سازی سوییچ» را بزنید.",
         ["General"] = "عمومی",
         ["Ad-Blocking"] = "مسدودکننده تبلیغات",
         ["Gaming / Bypass"] = "گیمینگ / رفع تحریم",

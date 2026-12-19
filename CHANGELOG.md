@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.4.4 — 2026-12-19
+
+### Fix Online Update Self-Deletion, Windows Reboot Auto-Start, and Hide Disconnected Connections
+- **Fixed Online Update `download.zip` Not Found Bug (`App/AppUpdater.cs`)**:
+  - `StageFromReleaseAsync` now downloads the update archive to `updates/` (outside `updates/staging/`), preventing `StageFromLocalFileAsync` from deleting the downloaded file before extracting it. Added a defensive guard in `StageFromLocalFileAsync` as well.
+- **Fixed Windows Reboot Auto-Start (`App/SystemIntegration.cs`, `App/Preferences.cs`, `App/Dashboard.cs`)**:
+  - Replaced plain `schtasks /Create` with full Task Scheduler XML (`BuildTaskXml`) setting `DisallowStartIfOnBatteries=false`, `StopIfGoingOnBatteries=false`, `ExecutionTimeLimit=PT0S`, `StartWhenAvailable=true`, and `RunLevel=HighestAvailable`, so NetSwitch reliably starts on Surface/laptop battery and after reboots.
+  - Eliminated single-instance mutex races between `HKCU\Run` and the elevated scheduled task, auto-refreshed `HKCU\Run` paths when `NetSwitch.exe` moves to a new folder, and upgraded pending elevated tasks automatically once elevated.
+- **Show Only Connected Adapters (`App/Dashboard.cs`, `App/TrayFlyout.cs`)**:
+  - Filtered both the main Dashboard grid and Tray Quick Panel to display only connections currently connected to the PC (`Adapter.Up || Active`), hiding disconnected/unplugged interfaces cleanly.
+
 ## v2.4.3 — 2026-12-18
 
 ### Software Update Dialog UI Polish & Layout Fix

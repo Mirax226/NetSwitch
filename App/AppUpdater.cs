@@ -22,7 +22,8 @@ internal static class AppUpdater
         }
     }
 
-    internal static string StagingFolder => Path.Combine(Preferences.Folder, "updates", "staging");
+    internal static string UpdatesFolder => Path.Combine(Preferences.Folder, "updates");
+    internal static string StagingFolder => Path.Combine(UpdatesFolder, "staging");
 
     internal static void CleanupLeftoverBackup(string? exePath = null)
     {
@@ -113,63 +114,68 @@ internal static class AppUpdater
         if (release.IsLocalFile)
             return await StageFromLocalFileAsync(release.DownloadUrl, ct).ConfigureAwait(false);
 
+        Directory.CreateDirectory(UpdatesFolder);
         Directory.CreateDirectory(StagingFolder);
         var downloadUrl = UpdateSourceParser.NormalizeDownloadUrl(release.DownloadUrl);
         var isExe = (release.FileName ?? downloadUrl).EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
-        var tempDownload = Path.Combine(StagingFolder, "download" + (isExe ? ".exe" : ".zip"));
-        if (File.Exists(tempDownload)) File.Delete(tempDownload);
-
-        using var handler = new SocketsHttpHandler { CookieContainer = new CookieContainer(), AllowAutoRedirect = true };
-        using var client = CreateClient(handler);
-        var resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        var tempDownload = Path.Combine(UpdatesFolder, $"download-{Guid.NewGuid():N}" + (isExe ? ".exe" : ".zip"));
         try
         {
-            resp.EnsureSuccessStatusCode();
-
-            // Handle Google Drive virus-scan HTML confirmation page if returned
-            if (resp.Content.Headers.ContentType?.MediaType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
+            using var handler = new SocketsHttpHandler { CookieContainer = new CookieContainer(), AllowAutoRedirect = true };
+            using var client = CreateClient(handler);
+            var resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            try
             {
-                var html = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                var confirmUrl = UpdateSourceParser.TryExtractDriveConfirmUrl(html, resp.RequestMessage?.RequestUri);
-                resp.Dispose();
-                if (string.IsNullOrWhiteSpace(confirmUrl))
-                    throw new InvalidDataException("Download server returned an HTML page instead of the update archive.");
-                resp = await client.GetAsync(confirmUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
                 resp.EnsureSuccessStatusCode();
-            }
 
-            var total = resp.Content.Headers.ContentLength ?? release.SizeBytes ?? 0;
-
-            await using (var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-            await using (var fs = File.Create(tempDownload))
-            {
-                var buf = new byte[65536];
-                long downloaded = 0;
-                int read;
-                while ((read = await netStream.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+                // Handle Google Drive virus-scan HTML confirmation page if returned
+                if (resp.Content.Headers.ContentType?.MediaType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
                 {
-                    await fs.WriteAsync(buf.AsMemory(0, read), ct).ConfigureAwait(false);
-                    downloaded += read;
-                    if (total > 0) progress?.Report(Math.Clamp(100.0 * downloaded / total, 0, 100));
+                    var html = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    var confirmUrl = UpdateSourceParser.TryExtractDriveConfirmUrl(html, resp.RequestMessage?.RequestUri);
+                    resp.Dispose();
+                    if (string.IsNullOrWhiteSpace(confirmUrl))
+                        throw new InvalidDataException("Download server returned an HTML page instead of the update archive.");
+                    resp = await client.GetAsync(confirmUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    resp.EnsureSuccessStatusCode();
+                }
+
+                var total = resp.Content.Headers.ContentLength ?? release.SizeBytes ?? 0;
+
+                await using (var netStream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+                await using (var fs = File.Create(tempDownload))
+                {
+                    var buf = new byte[65536];
+                    long downloaded = 0;
+                    int read;
+                    while ((read = await netStream.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+                    {
+                        await fs.WriteAsync(buf.AsMemory(0, read), ct).ConfigureAwait(false);
+                        downloaded += read;
+                        if (total > 0) progress?.Report(Math.Clamp(100.0 * downloaded / total, 0, 100));
+                    }
                 }
             }
+            finally
+            {
+                resp.Dispose();
+            }
+
+            if (!string.IsNullOrWhiteSpace(release.Sha256))
+            {
+                await using var verifyStream = File.OpenRead(tempDownload);
+                var actual = Convert.ToHexString(await SHA256.HashDataAsync(verifyStream, ct).ConfigureAwait(false));
+                if (!UpdateSourceParser.VerifySha256(actual, release.Sha256))
+                    throw new InvalidDataException($"SHA-256 verification failed for update package (expected {release.Sha256[..12]}…).");
+            }
+
+            var staged = await StageFromLocalFileAsync(tempDownload, ct).ConfigureAwait(false);
+            return staged with { Version = string.IsNullOrWhiteSpace(release.Version) ? staged.Version : release.Version };
         }
         finally
         {
-            resp.Dispose();
+            try { if (File.Exists(tempDownload)) File.Delete(tempDownload); } catch { }
         }
-
-        if (!string.IsNullOrWhiteSpace(release.Sha256))
-        {
-            await using var verifyStream = File.OpenRead(tempDownload);
-            var actual = Convert.ToHexString(await SHA256.HashDataAsync(verifyStream, ct).ConfigureAwait(false));
-            if (!UpdateSourceParser.VerifySha256(actual, release.Sha256))
-                throw new InvalidDataException($"SHA-256 verification failed for update package (expected {release.Sha256[..12]}…).");
-        }
-
-        var staged = await StageFromLocalFileAsync(tempDownload, ct).ConfigureAwait(false);
-        try { if (File.Exists(tempDownload)) File.Delete(tempDownload); } catch { }
-        return staged with { Version = string.IsNullOrWhiteSpace(release.Version) ? staged.Version : release.Version };
     }
 
     internal static Task<StagedUpdate> StageFromLocalFileAsync(string localPath, CancellationToken ct) =>
@@ -180,8 +186,20 @@ internal static class AppUpdater
         if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath))
             throw new FileNotFoundException("Selected update package was not found.", localPath);
 
+        var fullLocal = Path.GetFullPath(localPath);
+        var fullStaging = Path.GetFullPath(stagingDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        var insideStaging = fullLocal.StartsWith(fullStaging, StringComparison.OrdinalIgnoreCase);
+
         if (Directory.Exists(stagingDir))
         {
+            if (insideStaging)
+            {
+                var siblingTemp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(stagingDir)) ?? Path.GetTempPath(),
+                    $"staging-src-{Guid.NewGuid():N}{Path.GetExtension(localPath)}");
+                File.Copy(localPath, siblingTemp, overwrite: true);
+                localPath = siblingTemp;
+            }
             try { Directory.Delete(stagingDir, recursive: true); } catch { }
         }
         Directory.CreateDirectory(stagingDir);

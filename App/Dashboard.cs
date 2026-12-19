@@ -177,7 +177,11 @@ internal sealed class Dashboard : Form
         }
         else if (restore) status = "No saved routing changes to restore.";
         if (arm && Program.Elevated && !routing.RecoveryPending && !restore) armed = true;
-        if (soak is null) AppUpdater.CleanupLeftoverBackup(Application.ExecutablePath);
+        if (soak is null)
+        {
+            AppUpdater.CleanupLeftoverBackup(Application.ExecutablePath);
+            SyncStartupRegistration(allowInstallElevated: Program.Elevated);
+        }
         UpdateControlsState();
         DrawSummary();
         clock.Tick += (_, _) => Tick();
@@ -762,25 +766,26 @@ internal sealed class Dashboard : Form
         var top = grid.FirstDisplayedScrollingRowIndex;
 
         grid.EmptyMessage = Strings.T(paused ? "Monitoring paused — click Resume to continue."
-            : "No physical network adapters detected.", settings.Language);
+            : "No connected network adapters detected.", settings.Language);
 
+        var visible = snapshot.Networks.Where(n => n.Adapter.Up || n.Adapter.Id == snapshot.Active).ToArray();
         grid.SuspendLayout();
-        var sameOrder = grid.RowCount == snapshot.Networks.Length &&
-            Enumerable.Range(0, grid.RowCount).All(i => (grid.Rows[i].Tag as Readout)?.Adapter.Id == snapshot.Networks[i].Adapter.Id);
+        var sameOrder = grid.RowCount == visible.Length &&
+            Enumerable.Range(0, grid.RowCount).All(i => (grid.Rows[i].Tag as Readout)?.Adapter.Id == visible[i].Adapter.Id);
         if (!sameOrder)
         {
             grid.Rows.Clear();
             var rowH = ThemePalette.Scale(this, 56);
-            for (var i = 0; i < snapshot.Networks.Length; i++)
+            for (var i = 0; i < visible.Length; i++)
             {
                 var idx = grid.Rows.Add();
                 grid.Rows[idx].Height = rowH;
             }
         }
 
-        for (var index = 0; index < snapshot.Networks.Length; index++)
+        for (var index = 0; index < visible.Length; index++)
         {
-            var item = snapshot.Networks[index];
+            var item = visible[index];
             var adapter = item.Adapter;
             var quality = paused ? null : item.Quality;
             var excluded = Excluded(adapter.Id);
@@ -1691,6 +1696,7 @@ internal sealed class Dashboard : Form
         if (routing.RecoveryPending && !TryRestore(interactive: true)) return;
         armed = true;
         status = "";
+        SyncStartupRegistration(allowInstallElevated: true);
         RebuildTraySwitchMenu();
         UpdateControlsState();
         DrawSummary();
@@ -1768,7 +1774,7 @@ internal sealed class Dashboard : Form
         if (busy || soak is not null) return;
         try
         {
-            var startup = Preferences.Startup;
+            var startup = Preferences.Startup || (settings.ElevatedStartupTask && StartupTaskManager.IsInstalled());
             using var dialog = new SettingsDialog(settings, startup, IsDark())
             {
                 OnOpenConnectionNames = ShowConnectionNames,
@@ -1779,6 +1785,7 @@ internal sealed class Dashboard : Form
             if (busy) { status = "A route operation is in progress. Try saving again shortly."; return; }
             var prevElevated = settings.ElevatedStartupTask;
             var prevTrayStyle = settings.TrayIconStyle;
+            if (!dialog.StartWithWindows) updated = updated with { ElevatedStartupTask = false };
             JsonFile.Write(Preferences.Config, updated);
             settings = updated;
             Strings.CurrentLanguage = settings.Language;
@@ -1792,16 +1799,59 @@ internal sealed class Dashboard : Form
             Theme();
             await ResetMonitoring();
             status = Strings.T("Settings saved.", settings.Language);
-            if (dialog.StartWithWindows != startup) Preferences.Startup = dialog.StartWithWindows;
-            if (updated.ElevatedStartupTask != prevElevated)
+
+            if (!dialog.StartWithWindows)
             {
-                var (_, taskMsg) = updated.ElevatedStartupTask
-                    ? StartupTaskManager.InstallElevatedTask(Application.ExecutablePath)
-                    : StartupTaskManager.RemoveElevatedTask();
-                status = taskMsg;
+                Preferences.Startup = false;
+                if (prevElevated || StartupTaskManager.IsInstalled())
+                    StartupTaskManager.RemoveElevatedTask();
+            }
+            else if (updated.ElevatedStartupTask)
+            {
+                if (Program.Elevated)
+                {
+                    var (ok, taskMsg) = StartupTaskManager.InstallElevatedTask(Application.ExecutablePath);
+                    if (ok) Preferences.Startup = false;
+                    status = taskMsg;
+                }
+                else
+                {
+                    Preferences.Startup = true;
+                    status = Strings.T("Standard startup enabled; click Enable Switching once to upgrade to no-UAC Administrator startup.", settings.Language);
+                }
+            }
+            else
+            {
+                if (prevElevated || StartupTaskManager.IsInstalled())
+                    StartupTaskManager.RemoveElevatedTask();
+                Preferences.Startup = true;
             }
         }
         catch (Exception error) { MessageBox.Show(this, error.Message, "Settings", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+    }
+
+    private void SyncStartupRegistration(bool allowInstallElevated)
+    {
+        try
+        {
+            if (settings.ElevatedStartupTask)
+            {
+                if (Program.Elevated && allowInstallElevated)
+                {
+                    var (ok, _) = StartupTaskManager.InstallElevatedTask(Application.ExecutablePath);
+                    if (ok) Preferences.Startup = false;
+                }
+                else if (!Program.Elevated && !StartupTaskManager.IsInstalled())
+                {
+                    Preferences.Startup = true;
+                }
+            }
+            else
+            {
+                Preferences.RefreshStartupPathIfEnabled();
+            }
+        }
+        catch { }
     }
 
     private string? PromptText(string title, string original)

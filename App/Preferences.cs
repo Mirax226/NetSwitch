@@ -126,6 +126,19 @@ internal static class Preferences
         }
     }
 
+    internal static void RefreshStartupPathIfEnabled()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            if (key?.GetValue("NetSwitch") is not string existing) return;
+            var expected = $"\"{Application.ExecutablePath}\" --tray";
+            if (!string.Equals(existing.Trim(), expected, StringComparison.OrdinalIgnoreCase))
+                Startup = true;
+        }
+        catch { }
+    }
+
     internal static bool DarkSystem
     {
         get
